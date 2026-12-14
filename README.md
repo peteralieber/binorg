@@ -16,10 +16,8 @@ Binorg is a small, self-hosted home-inventory app. Create labeled bins, record t
 Binorg requires Python 3.10 or later and Bluetooth support only when using thermal printing.
 
 ```sh
-python -m venv .venv
-. .venv/bin/activate
-pip install -r requirements.txt
-flask --app app run
+uv sync
+uv run flask --app app run
 ```
 
 Open `http://127.0.0.1:5000`. The SQLite database is stored in Flask's instance directory. Uploaded photos and generated QR images are stored under `static/`.
@@ -55,14 +53,14 @@ If you are using Git Bash or another Unix-like shell on Windows, you can also se
 
 ```bash
 export BINORG_PRINTER_ADDRESS='AA:BB:CC:DD:EE:FF'
-flask --app app run
+uv run flask --app app run
 ```
 
 In PowerShell, use:
 
 ```powershell
 $env:BINORG_PRINTER_ADDRESS = 'AA:BB:CC:DD:EE:FF'
-flask --app app run
+uv run flask --app app run
 ```
 
 The address must be in the `AA:BB:CC:DD:EE:FF` hex format. Use the value printed by the script for the printer, not the raw Windows `InstanceId`.
@@ -72,7 +70,7 @@ The address must be in the `AA:BB:CC:DD:EE:FF` hex format. Use the value printed
 ## Tests
 
 ```sh
-uv run --with-requirements requirements.txt --with pytest python -m pytest -q
+uv run python -m pytest -q
 ```
 
 ## Notes

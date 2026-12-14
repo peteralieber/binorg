@@ -1,0 +1,16 @@
+[project]
+name = "binorg"
+version = "0.1.0"
+description = "A small, self-hosted home-inventory app"
+requires-python = ">=3.10"
+dependencies = [
+    "bleak==0.22.3",
+    "flask==3.1.2",
+    "pillow==11.3.0",
+    "qrcode[pil]==8.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8,<9",
+]

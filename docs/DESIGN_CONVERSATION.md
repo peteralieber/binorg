@@ -103,7 +103,8 @@ inventory_app/
 │   ├── scan.html
 │   └── print_labels.html
 │
-└── requirements.txt
+├── pyproject.toml
+└── uv.lock
 ```
 
 ---
