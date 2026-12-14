@@ -121,6 +121,13 @@ button.secondary {
   margin-left: 0.5rem;
 }
 
+.quantity-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-left: 0.5rem;
+}
+
 .bin-header {
   display: flex;
   gap: 2rem;

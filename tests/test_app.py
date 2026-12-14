@@ -148,3 +148,19 @@ def test_csrf_rejects_mutating_requests_when_enabled(tmp_path):
     )
     client = app.test_client()
     assert client.post("/bins/new", data={"name": "Pantry"}).status_code == 400
+
+
+def test_quantity_controls_and_printer_settings(client):
+    create_bin(client)
+    client.post(
+        "/bins/1/items",
+        data={"name": "Hammer", "quantity": "2"},
+    )
+    response = client.post("/items/1/quantity", data={"delta": "-1"})
+    assert b"Quantity: 1" in response.data
+    response = client.post("/items/1/quantity", data={"delta": "1"})
+    assert b"Quantity: 2" in response.data
+
+    response = client.get("/settings/printer")
+    assert b"Printer settings" in response.data
+    assert b"nimot" in response.data

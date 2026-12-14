@@ -1,0 +1,25 @@
+<section id="printer-settings">
+  <h2>Printer settings</h2>
+  <dl>
+    <dt>Printer type</dt>
+    <dd><code>{{ printer_type }}</code></dd>
+    {% if printer_type == "nimot" %}
+      <dt>Niimbot address</dt>
+      <dd>{% if printer_address %}<code>{{ printer_address }}</code>{% else %}Not configured{% endif %}</dd>
+    {% elif printer_type == "cups" %}
+      <dt>CUPS queue</dt>
+      <dd>{% if cups_queue %}<code>{{ cups_queue }}</code>{% else %}Not configured{% endif %}</dd>
+    {% elif printer_type == "zpl" %}
+      <dt>ZPL endpoint</dt>
+      <dd>
+        {% if zpl_host %}
+          <code>{{ zpl_host }}:{{ zpl_port }}</code>
+        {% else %}
+          Not configured
+        {% endif %}
+      </dd>
+    {% endif %}
+  </dl>
+  <p>Printer settings are configured with BINORG environment variables on the home-server process.</p>
+  <p><a href="{{ url_for('index') }}">Back to inventory</a></p>
+</section>

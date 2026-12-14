@@ -179,12 +179,19 @@ def create_app(test_config: dict | None = None) -> Flask:
             return "Quantity must be a whole number.", 400
         photo_path = save_photo(request.files.get("photo"))
         db = get_db()
-        db.execute(
+        cursor = db.execute(
             """INSERT INTO items (
                    bin_id, name, description, quantity, photo_path, created_at, updated_at
                ) VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'))""",
             (bin_id, name, request.form.get("description", "").strip(), quantity, photo_path),
         )
+        if photo_path:
+            db.execute(
+                """INSERT INTO image_metadata (
+                       item_id, photo_path, embedding_status, created_at, updated_at
+                   ) VALUES (?, ?, 'not_requested', datetime('now'), datetime('now'))""",
+                (cursor.lastrowid, photo_path),
+            )
         db.execute(
             "UPDATE bins SET updated_at = datetime('now') WHERE id = ?", (bin_id,)
         )
@@ -207,12 +214,21 @@ def create_app(test_config: dict | None = None) -> Flask:
         except ValueError:
             return "Quantity must be a whole number.", 400
         photo_path = save_photo(request.files.get("photo")) or item["photo_path"]
+        if request.files.get("photo") and photo_path != item["photo_path"]:
+            delete_photo(item["photo_path"])
         db = get_db()
         db.execute(
             """UPDATE items SET name = ?, description = ?, quantity = ?, photo_path = ?, updated_at = datetime('now')
                WHERE id = ?""",
             (name, request.form.get("description", "").strip(), quantity, photo_path, item_id),
         )
+        if photo_path and photo_path != item["photo_path"]:
+            db.execute(
+                """INSERT INTO image_metadata (
+                       item_id, photo_path, embedding_status, created_at, updated_at
+                   ) VALUES (?, ?, 'not_requested', datetime('now'), datetime('now'))""",
+                (item_id, photo_path),
+            )
         db.commit()
         return render_template("item_row.html", item=get_item(item_id))
 
@@ -223,6 +239,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.route("/items/<int:item_id>/delete", methods=("POST",))
     def delete_item(item_id: int):
         item = get_item(item_id)
+        delete_photo(item["photo_path"])
         db = get_db()
         db.execute("DELETE FROM items WHERE id = ?", (item_id,))
         db.commit()
@@ -230,6 +247,22 @@ def create_app(test_config: dict | None = None) -> Flask:
             "bin_items.html",
             items=query_db("SELECT * FROM items WHERE bin_id = ? ORDER BY name", (item["bin_id"],)),
         )
+
+    @app.route("/items/<int:item_id>/quantity", methods=("POST",))
+    def change_quantity(item_id: int):
+        item = get_item(item_id)
+        try:
+            delta = int(request.form.get("delta", "0"))
+        except ValueError:
+            abort(400, "Quantity change must be a whole number.")
+        quantity = max(0, item["quantity"] + delta)
+        db = get_db()
+        db.execute(
+            "UPDATE items SET quantity = ?, updated_at = datetime('now') WHERE id = ?",
+            (quantity, item_id),
+        )
+        db.commit()
+        return render_template("item_row.html", item=get_item(item_id))
 
     @app.route("/search")
     def search():
@@ -264,6 +297,19 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.route("/bins/print_all")
     def print_all_labels():
         return render_template("print_labels.html", bins=query_db("SELECT * FROM bins ORDER BY name"))
+
+    @app.route("/settings/printer")
+    def printer_settings():
+        printer_type = current_app.config["PRINTER_TYPE"]
+        return render_view(
+            "printer_settings_page.html",
+            "fragments/printer_settings.html",
+            printer_type=printer_type,
+            printer_address=configured_printer_address(),
+            cups_queue=current_app.config["PRINTER_CUPS_QUEUE"],
+            zpl_host=current_app.config["PRINTER_ZPL_HOST"],
+            zpl_port=current_app.config["PRINTER_ZPL_PORT"],
+        )
 
     @app.route("/bins/<int:bin_id>/print_combined", methods=("POST",))
     def print_combined(bin_id: int):
@@ -319,6 +365,7 @@ def get_db() -> sqlite3.Connection:
     if "db" not in g:
         g.db = sqlite3.connect(current_app.config["DATABASE"])
         g.db.row_factory = sqlite3.Row
+        g.db.execute("PRAGMA foreign_keys = ON")
     return g.db
 
 
@@ -349,6 +396,16 @@ def init_db() -> None:
             created_at TEXT,
             updated_at TEXT
         );
+        CREATE TABLE IF NOT EXISTS image_metadata (
+            id INTEGER PRIMARY KEY,
+            item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+            photo_path TEXT NOT NULL,
+            provider TEXT,
+            model TEXT,
+            embedding_status TEXT NOT NULL DEFAULT 'not_requested',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
         """
     )
     db = get_db()
@@ -364,6 +421,7 @@ def init_db() -> None:
         CREATE INDEX IF NOT EXISTS idx_items_name ON items(name COLLATE NOCASE);
         CREATE INDEX IF NOT EXISTS idx_items_description ON items(description COLLATE NOCASE);
         CREATE INDEX IF NOT EXISTS idx_items_bin ON items(bin_id);
+        CREATE INDEX IF NOT EXISTS idx_image_metadata_item ON image_metadata(item_id);
         """
     )
     db.commit()
@@ -397,6 +455,25 @@ def get_item(item_id: int) -> sqlite3.Row:
     if item is None:
         abort(404)
     return item
+
+
+def configured_printer_address() -> str:
+    address = current_app.config["PRINTER_ADDRESS"]
+    if not address:
+        return ""
+    if ":" not in address:
+        return address
+    parts = address.split(":")
+    return ":".join(parts[:2] + ["**"] * max(0, len(parts) - 2))
+
+
+def delete_photo(photo_path: str | None) -> None:
+    if not photo_path:
+        return
+    relative = Path(photo_path)
+    if relative.is_absolute() or ".." in relative.parts:
+        return
+    (Path(current_app.static_folder) / relative).unlink(missing_ok=True)
 
 
 def save_photo(photo) -> str | None:

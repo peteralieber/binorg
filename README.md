@@ -109,6 +109,11 @@ uv run gunicorn --bind 0.0.0.0:8000 app:app
 uv run python -m pytest -q
 ```
 
+## Operations
+
+- [Home-server deployment and backup guide](docs/DEPLOYMENT.md)
+- [Printer support and configuration guide](docs/PRINTERS.md)
+
 ## Notes
 
 The scanner uses the browser `BarcodeDetector` API and camera permission. On unsupported browsers, scan the label with any QR scanner; the QR code contains the bin's direct URL.
