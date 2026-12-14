@@ -203,6 +203,10 @@ cython_debug/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
 
+# Runtime-generated inventory assets
+/static/photos/*
+/static/qr/*
+
 # Ruff stuff:
 .ruff_cache/
 

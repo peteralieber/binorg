@@ -72,8 +72,7 @@ The address must be in the `AA:BB:CC:DD:EE:FF` hex format. Use the value printed
 ## Tests
 
 ```sh
-pip install pytest
-pytest
+uv run --with-requirements requirements.txt --with pytest python -m pytest -q
 ```
 
 ## Notes
