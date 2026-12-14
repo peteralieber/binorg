@@ -1,0 +1,24 @@
+<section id="choose-item-bin">
+  <h2>Add an item</h2>
+  <p>Choose an existing bin or create a new one.</p>
+  <div class="action-grid">
+    <a class="button" href="{{ url_for('scan_page') }}">Scan a bin</a>
+    <a class="button" href="{{ url_for('create_bin', **{'continue': 'add-item'}) }}">Create a new bin</a>
+  </div>
+
+  {% if bins %}
+    <h3>Existing bins</h3>
+    <ul class="cards">
+      {% for bin in bins %}
+        <li>
+          <a href="{{ url_for('new_item', bin_id=bin.id) }}">
+            <strong>{{ bin.name }}</strong>
+            <span>{{ bin.description }}</span>
+          </a>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>No bins exist yet.</p>
+  {% endif %}
+</section>

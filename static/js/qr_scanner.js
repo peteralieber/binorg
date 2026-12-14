@@ -6,7 +6,16 @@ const input = document.querySelector("#scan-input");
 const openScannedValue = (value) => {
   const scannedValue = value.trim();
   if (scannedValue) {
-    window.location.assign(scannedValue);
+    try {
+      const scannedUrl = new URL(scannedValue, window.location.origin);
+      if (scannedUrl.origin !== window.location.origin) {
+        status.textContent = "This QR code belongs to a different Binorg server.";
+        return;
+      }
+      window.location.assign(scannedUrl.href);
+    } catch {
+      status.textContent = "The scanner returned an invalid QR value.";
+    }
   }
 };
 

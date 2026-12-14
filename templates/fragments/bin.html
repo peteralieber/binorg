@@ -17,6 +17,7 @@
   <button
     hx-post="{{ url_for('print_combined', bin_id=bin.id) }}"
     hx-target="#print-status"
+    hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
   >
     Print thermal label
   </button>
@@ -35,6 +36,7 @@
   hx-target="#item-list"
   enctype="multipart/form-data"
 >
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <label>Name <input name="name" required></label>
   <label>Description <input name="description"></label>
   <label>Quantity <input name="quantity" type="number" min="0" value="1"></label>

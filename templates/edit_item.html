@@ -6,6 +6,7 @@
     hx-swap="outerHTML"
     enctype="multipart/form-data"
   >
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Name <input name="name" value="{{ item.name }}" required></label>
     <label>Description <input name="description" value="{{ item.description }}"></label>
     <label>Quantity <input name="quantity" type="number" min="0" value="{{ item.quantity }}"></label>

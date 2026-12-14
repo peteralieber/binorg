@@ -17,7 +17,11 @@
   >
     Edit
   </button>
-  <button hx-post="{{ url_for('delete_item', item_id=item.id) }}" hx-target="#item-list">
+  <button
+    hx-post="{{ url_for('delete_item', item_id=item.id) }}"
+    hx-target="#item-list"
+    hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
+  >
     Delete
   </button>
 </li>

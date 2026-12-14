@@ -60,6 +60,32 @@ button {
   cursor: pointer;
 }
 
+.button,
+button.secondary {
+  display: inline-block;
+  box-sizing: border-box;
+  width: fit-content;
+  padding: 0.6rem 0.8rem;
+  color: white;
+  background: #176b44;
+  border: 0;
+  border-radius: 0.25rem;
+  text-decoration: none;
+}
+
+.action-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+
+.input-with-action {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.5rem;
+}
+
 .cards,
 .items {
   padding: 0;

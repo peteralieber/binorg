@@ -10,6 +10,10 @@
     hx-target="#app-content"
     hx-push-url="true"
   >
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if request.args.get('continue') == 'add-item' %}
+      <input type="hidden" name="continue" value="add-item">
+    {% endif %}
     <label>Name <input name="name" required autofocus></label>
     <label>Description <textarea name="description"></textarea></label>
     <button>Create bin</button>

@@ -11,9 +11,16 @@
   <header>
     <h1><a href="{{ url_for('index') }}">Binorg</a></h1>
     <nav>
+      <a href="{{ url_for('choose_item_bin') }}" hx-get="{{ url_for('choose_item_bin') }}" hx-target="#app-content" hx-push-url="true">Add item</a>
       <a href="{{ url_for('create_bin') }}" hx-get="{{ url_for('create_bin') }}" hx-target="#app-content" hx-push-url="true">New bin</a>
       <a href="{{ url_for('scan_page') }}" hx-get="{{ url_for('scan_page') }}" hx-target="#app-content" hx-push-url="true">Scan</a>
       <a href="{{ url_for('print_all_labels') }}" target="_blank">Print all</a>
+      {% if session.authenticated %}
+        <form method="post" action="{{ url_for('logout') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="secondary">Sign out</button>
+        </form>
+      {% endif %}
     </nav>
   </header>
   <main id="app-content">{% block content %}{% endblock %}</main>

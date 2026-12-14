@@ -1,0 +1,34 @@
+<section id="add-item" data-voice-enabled>
+  <p><a href="{{ url_for('view_bin', bin_id=bin.id) }}">Back to {{ bin.name }}</a></p>
+  <h2>Add an item to {{ bin.name }}</h2>
+  <form
+    class="form"
+    hx-post="{{ url_for('add_item', bin_id=bin.id) }}"
+    hx-target="#add-item-status"
+    enctype="multipart/form-data"
+  >
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>
+      Name
+      <span class="input-with-action">
+        <input id="item-name" name="name" required autocomplete="off">
+        <button id="voice-name" type="button" class="secondary">Dictate</button>
+      </span>
+    </label>
+    <label>Description <textarea name="description"></textarea></label>
+    <label>Quantity <input name="quantity" type="number" min="0" value="1"></label>
+    <label>
+      Photo
+      <input
+        name="photo"
+        type="file"
+        accept="image/png,image/jpeg,image/gif,image/webp"
+        capture="environment"
+      >
+    </label>
+    <button>Add item</button>
+  </form>
+  <p id="voice-status" role="status"></p>
+  <div id="add-item-status"></div>
+</section>
+<script src="{{ url_for('static', filename='js/voice_input.js') }}"></script>

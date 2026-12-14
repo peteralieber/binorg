@@ -91,3 +91,60 @@ def test_not_found_and_unconfigured_printer(client):
     assert client.get("/bins/99").status_code == 404
     create_bin(client)
     assert client.post("/bins/1/print_combined").status_code == 503
+
+
+def test_add_item_flow_selects_existing_or_new_bin(client):
+    create_bin(client)
+    response = client.get("/items/new")
+    assert b"Add an item" in response.data
+    assert b"Scan a bin" in response.data
+    assert b"Create a new bin" in response.data
+    assert b"Garage" in response.data
+
+    response = client.get("/bins/1/items/new")
+    assert b"Add an item to Garage" in response.data
+    assert b'id="voice-name"' in response.data
+    assert b'capture="environment"' in response.data
+
+
+def test_create_bin_can_continue_to_add_item(client):
+    response = client.post(
+        "/bins/new",
+        data={"name": "Pantry", "description": "Dry goods", "continue": "add-item"},
+    )
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/bins/1/items/new")
+
+
+def test_optional_authentication(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "AUTH_PASSWORD": "secret",
+            "DATABASE": tmp_path / "inventory.sqlite",
+            "UPLOAD_FOLDER": tmp_path / "photos",
+            "QR_FOLDER": tmp_path / "qr",
+        }
+    )
+    client = app.test_client()
+    assert client.get("/").status_code == 302
+    assert client.post("/login", data={"password": "wrong"}).status_code == 200
+    assert b"Incorrect password" in client.post(
+        "/login", data={"password": "wrong"}
+    ).data
+    assert client.post("/login", data={"password": "secret"}).status_code == 302
+    assert client.get("/").status_code == 200
+
+
+def test_csrf_rejects_mutating_requests_when_enabled(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "CSRF_ENABLED": True,
+            "DATABASE": tmp_path / "inventory.sqlite",
+            "UPLOAD_FOLDER": tmp_path / "photos",
+            "QR_FOLDER": tmp_path / "qr",
+        }
+    )
+    client = app.test_client()
+    assert client.post("/bins/new", data={"name": "Pantry"}).status_code == 400

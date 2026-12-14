@@ -4,24 +4,43 @@ from __future__ import annotations
 
 import asyncio
 import os
+import secrets
 import sqlite3
 import uuid
 from pathlib import Path
 
 import qrcode
-from flask import Flask, abort, current_app, g, redirect, render_template, request, url_for
+from flask import (
+    Flask,
+    abort,
+    current_app,
+    g,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from werkzeug.utils import secure_filename
 
-from printer import print_bin_label
+from printer import print_bin_label, print_via_cups, print_via_zpl_network
 
 
 def create_app(test_config: dict | None = None) -> Flask:
     app = Flask(__name__, instance_relative_config=True)
     app.config.from_mapping(
+        SECRET_KEY=os.environ.get("BINORG_SECRET_KEY", secrets.token_hex(32)),
+        AUTH_PASSWORD=os.environ.get("BINORG_AUTH_PASSWORD"),
+        CSRF_ENABLED=os.environ.get("BINORG_CSRF_ENABLED", "").lower() in {"1", "true", "yes"},
+        MAX_CONTENT_LENGTH=20 * 1024 * 1024,
         DATABASE=Path(app.instance_path) / "inventory.sqlite",
         UPLOAD_FOLDER=Path(app.static_folder) / "photos",
         QR_FOLDER=Path(app.static_folder) / "qr",
         PRINTER_ADDRESS=os.environ.get("BINORG_PRINTER_ADDRESS"),
+        PRINTER_TYPE=os.environ.get("BINORG_PRINTER_TYPE", "nimot"),
+        PRINTER_CUPS_QUEUE=os.environ.get("BINORG_PRINTER_CUPS_QUEUE"),
+        PRINTER_ZPL_HOST=os.environ.get("BINORG_PRINTER_ZPL_HOST"),
+        PRINTER_ZPL_PORT=int(os.environ.get("BINORG_PRINTER_ZPL_PORT", "9100")),
         PRINTER_CHARACTERISTIC=os.environ.get(
             "BINORG_PRINTER_CHARACTERISTIC", "0000ffe1-0000-1000-8000-00805f9b34fb"
         ),
@@ -35,6 +54,49 @@ def create_app(test_config: dict | None = None) -> Flask:
     with app.app_context():
         init_db()
     app.teardown_appcontext(close_db)
+
+    @app.context_processor
+    def inject_csrf_token():
+        if "csrf_token" not in session:
+            session["csrf_token"] = secrets.token_hex(32)
+        return {"csrf_token": session["csrf_token"]}
+
+    @app.before_request
+    def enforce_local_auth_and_csrf():
+        if request.endpoint == "static":
+            return None
+        password = current_app.config["AUTH_PASSWORD"]
+        if password and request.endpoint != "login" and not session.get("authenticated"):
+            if request.method == "GET":
+                session["after_login"] = request.full_path.rstrip("?")
+                return redirect(url_for("login"))
+            abort(401)
+        if (
+            current_app.config["CSRF_ENABLED"]
+            and request.method in {"POST", "PUT", "PATCH", "DELETE"}
+        ):
+            supplied = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token")
+            if not supplied or not secrets.compare_digest(supplied, session.get("csrf_token", "")):
+                abort(400, "Invalid or missing CSRF token.")
+
+    @app.route("/login", methods=("GET", "POST"))
+    def login():
+        password = current_app.config["AUTH_PASSWORD"]
+        if not password:
+            return redirect(url_for("index"))
+        error = None
+        if request.method == "POST":
+            if secrets.compare_digest(request.form.get("password", ""), password):
+                session["authenticated"] = True
+                destination = session.pop("after_login", url_for("index"))
+                return redirect(destination)
+            error = "Incorrect password."
+        return render_template("login.html", error=error)
+
+    @app.route("/logout", methods=("POST",))
+    def logout():
+        session.pop("authenticated", None)
+        return redirect(url_for("login"))
 
     @app.route("/")
     def index():
@@ -56,7 +118,9 @@ def create_app(test_config: dict | None = None) -> Flask:
                 )
             db = get_db()
             cursor = db.execute(
-                "INSERT INTO bins (name, description) VALUES (?, ?)", (name, description)
+                """INSERT INTO bins (name, description, created_at, updated_at)
+                   VALUES (?, ?, datetime('now'), datetime('now'))""",
+                (name, description),
             )
             db.commit()
             bin_id = cursor.lastrowid
@@ -66,8 +130,31 @@ def create_app(test_config: dict | None = None) -> Flask:
             )
             db.execute("UPDATE bins SET qr_code_path = ? WHERE id = ?", (f"qr/{qr_filename}", bin_id))
             db.commit()
+            if request.form.get("continue") == "add-item":
+                return redirect(url_for("new_item", bin_id=bin_id))
             return redirect(url_for("view_bin", bin_id=bin_id))
         return render_view("create_bin_page.html", "fragments/create_bin_form.html")
+
+    @app.route("/items/new", methods=("GET",))
+    def choose_item_bin():
+        bin_id = request.args.get("bin_id", type=int)
+        if bin_id:
+            get_bin(bin_id)
+            return redirect(url_for("new_item", bin_id=bin_id))
+        return render_view(
+            "choose_item_bin_page.html",
+            "fragments/choose_item_bin.html",
+            bins=query_db("SELECT * FROM bins ORDER BY name"),
+        )
+
+    @app.route("/bins/<int:bin_id>/items/new", methods=("GET",))
+    def new_item(bin_id: int):
+        bin_data = get_bin(bin_id)
+        return render_view(
+            "add_item_page.html",
+            "fragments/add_item_form.html",
+            bin=bin_data,
+        )
 
     @app.route("/bins/<int:bin_id>")
     def view_bin(bin_id: int):
@@ -93,9 +180,13 @@ def create_app(test_config: dict | None = None) -> Flask:
         photo_path = save_photo(request.files.get("photo"))
         db = get_db()
         db.execute(
-            """INSERT INTO items (bin_id, name, description, quantity, photo_path)
-               VALUES (?, ?, ?, ?, ?)""",
+            """INSERT INTO items (
+                   bin_id, name, description, quantity, photo_path, created_at, updated_at
+               ) VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'))""",
             (bin_id, name, request.form.get("description", "").strip(), quantity, photo_path),
+        )
+        db.execute(
+            "UPDATE bins SET updated_at = datetime('now') WHERE id = ?", (bin_id,)
         )
         db.commit()
         return render_template(
@@ -118,7 +209,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         photo_path = save_photo(request.files.get("photo")) or item["photo_path"]
         db = get_db()
         db.execute(
-            """UPDATE items SET name = ?, description = ?, quantity = ?, photo_path = ?
+            """UPDATE items SET name = ?, description = ?, quantity = ?, photo_path = ?, updated_at = datetime('now')
                WHERE id = ?""",
             (name, request.form.get("description", "").strip(), quantity, photo_path, item_id),
         )
@@ -149,8 +240,11 @@ def create_app(test_config: dict | None = None) -> Flask:
             items = query_db(
                 """SELECT items.*, bins.name AS bin_name FROM items
                    JOIN bins ON bins.id = items.bin_id
-                   WHERE items.name LIKE ? OR items.description LIKE ? ORDER BY items.name""",
-                (like_query, like_query),
+                   WHERE items.name LIKE ? COLLATE NOCASE
+                      OR items.description LIKE ? COLLATE NOCASE
+                      OR bins.name LIKE ? COLLATE NOCASE
+                   ORDER BY items.name""",
+                (like_query, like_query, like_query),
             )
         return render_template("search_results.html", items=items, query=query)
 
@@ -174,19 +268,45 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.route("/bins/<int:bin_id>/print_combined", methods=("POST",))
     def print_combined(bin_id: int):
         bin_data = get_bin(bin_id)
-        address = current_app.config["PRINTER_ADDRESS"]
-        if not address:
-            return "Set BINORG_PRINTER_ADDRESS before printing.", 503
+        printer_type = current_app.config["PRINTER_TYPE"].lower()
         try:
-            asyncio.run(
-                print_bin_label(
-                    address,
-                    current_app.config["PRINTER_CHARACTERISTIC"],
-                    Path(current_app.static_folder) / bin_data["qr_code_path"],
+            qr_path = Path(current_app.static_folder) / bin_data["qr_code_path"]
+            if printer_type == "nimot":
+                address = current_app.config["PRINTER_ADDRESS"]
+                if not address:
+                    return "Set BINORG_PRINTER_ADDRESS before printing.", 503
+                asyncio.run(
+                    print_bin_label(
+                        address,
+                        current_app.config["PRINTER_CHARACTERISTIC"],
+                        qr_path,
+                        bin_data["name"],
+                        bin_data["description"],
+                    )
+                )
+            elif printer_type == "cups":
+                queue = current_app.config["PRINTER_CUPS_QUEUE"]
+                if not queue:
+                    return "Set BINORG_PRINTER_CUPS_QUEUE before printing.", 503
+                print_via_cups(
+                    qr_path,
+                    bin_data["name"],
+                    bin_data["description"],
+                    queue,
+                )
+            elif printer_type == "zpl":
+                host = current_app.config["PRINTER_ZPL_HOST"]
+                if not host:
+                    return "Set BINORG_PRINTER_ZPL_HOST before printing.", 503
+                print_via_zpl_network(
+                    host,
+                    current_app.config["PRINTER_ZPL_PORT"],
+                    url_for("scan_redirect", bin_id=bin_id, _external=True),
                     bin_data["name"],
                     bin_data["description"],
                 )
-            )
+            else:
+                return f"Unknown printer type: {printer_type}.", 400
         except Exception:
             current_app.logger.exception("Thermal printer request failed")
             return "Unable to print the label. Check the printer connection.", 502
@@ -215,7 +335,9 @@ def init_db() -> None:
             id INTEGER PRIMARY KEY,
             name TEXT NOT NULL,
             description TEXT NOT NULL DEFAULT '',
-            qr_code_path TEXT
+            qr_code_path TEXT,
+            created_at TEXT,
+            updated_at TEXT
         );
         CREATE TABLE IF NOT EXISTS items (
             id INTEGER PRIMARY KEY,
@@ -223,11 +345,35 @@ def init_db() -> None:
             name TEXT NOT NULL,
             description TEXT NOT NULL DEFAULT '',
             quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity >= 0),
-            photo_path TEXT
+            photo_path TEXT,
+            created_at TEXT,
+            updated_at TEXT
         );
         """
     )
-    get_db().commit()
+    db = get_db()
+    migrate_columns(db, "bins", ("created_at", "TEXT"), ("updated_at", "TEXT"))
+    migrate_columns(db, "items", ("created_at", "TEXT"), ("updated_at", "TEXT"))
+    db.execute("UPDATE bins SET created_at = COALESCE(created_at, datetime('now'))")
+    db.execute("UPDATE bins SET updated_at = COALESCE(updated_at, datetime('now'))")
+    db.execute("UPDATE items SET created_at = COALESCE(created_at, datetime('now'))")
+    db.execute("UPDATE items SET updated_at = COALESCE(updated_at, datetime('now'))")
+    db.executescript(
+        """
+        CREATE INDEX IF NOT EXISTS idx_bins_name ON bins(name COLLATE NOCASE);
+        CREATE INDEX IF NOT EXISTS idx_items_name ON items(name COLLATE NOCASE);
+        CREATE INDEX IF NOT EXISTS idx_items_description ON items(description COLLATE NOCASE);
+        CREATE INDEX IF NOT EXISTS idx_items_bin ON items(bin_id);
+        """
+    )
+    db.commit()
+
+
+def migrate_columns(db: sqlite3.Connection, table: str, *columns: tuple[str, str]) -> None:
+    existing = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+    for name, column_type in columns:
+        if name not in existing:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {column_type}")
 
 
 def query_db(query: str, parameters: tuple = ()) -> list[sqlite3.Row]:
@@ -260,7 +406,8 @@ def save_photo(photo) -> str | None:
     if not filename:
         return None
     extension = Path(filename).suffix.lower()
-    if extension not in {".jpg", ".jpeg", ".png", ".gif", ".webp"}:
+    allowed_types = {"image/jpeg", "image/png", "image/gif", "image/webp"}
+    if extension not in {".jpg", ".jpeg", ".png", ".gif", ".webp"} or photo.mimetype not in allowed_types:
         abort(400, "Photos must be JPG, PNG, GIF, or WebP files.")
     stored_name = f"{uuid.uuid4().hex}{extension}"
     photo.save(Path(current_app.config["UPLOAD_FOLDER"]) / stored_name)

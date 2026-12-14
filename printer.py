@@ -1,5 +1,8 @@
 """Nimot-compatible ESC/POS raster label generation and BLE transport."""
 
+import socket
+import subprocess
+import tempfile
 from pathlib import Path
 
 from bleak import BleakClient
@@ -51,3 +54,45 @@ async def print_bin_label(
     )
     async with BleakClient(address) as client:
         await client.write_gatt_char(characteristic, header + raster)
+
+
+def print_via_cups(qr_path: Path, name: str, description: str, queue: str) -> None:
+    image = generate_label_image(qr_path, name, description)
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as temporary:
+        image.save(temporary.name)
+        temporary_path = temporary.name
+    try:
+        subprocess.run(
+            ["lp", "-d", queue, "-o", "fit-to-page", "-o", "media=Custom.62x100mm", temporary_path],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        Path(temporary_path).unlink(missing_ok=True)
+
+
+def print_via_zpl_network(
+    host: str,
+    port: int,
+    qr_data: str,
+    name: str,
+    description: str,
+) -> None:
+    escape = lambda value: value.replace("^", "\\^").replace("~", "\\~")
+    zpl = (
+        "^XA"
+        "^PW406^LL600"
+        "^CI28"
+        "^FO32,32^BQN,2,6^FDMA,"
+        + escape(qr_data)
+        + "^FS"
+        "^FO32,360^FB342,3,0,C^FD"
+        + escape(name)
+        + "^FS"
+    )
+    if description:
+        zpl += "^FO32,460^FB342,2,0,C^FD" + escape(description) + "^FS"
+    zpl += "^XZ"
+    with socket.create_connection((host, port), timeout=10) as connection:
+        connection.sendall(zpl.encode("utf-8"))
