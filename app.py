@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 
 import qrcode
+from PIL import Image, ImageOps, UnidentifiedImageError
 from flask import (
     Flask,
     abort,
@@ -486,8 +487,20 @@ def save_photo(photo) -> str | None:
     allowed_types = {"image/jpeg", "image/png", "image/gif", "image/webp"}
     if extension not in {".jpg", ".jpeg", ".png", ".gif", ".webp"} or photo.mimetype not in allowed_types:
         abort(400, "Photos must be JPG, PNG, GIF, or WebP files.")
-    stored_name = f"{uuid.uuid4().hex}{extension}"
-    photo.save(Path(current_app.config["UPLOAD_FOLDER"]) / stored_name)
+    try:
+        photo.stream.seek(0)
+        with Image.open(photo.stream) as source:
+            image = ImageOps.exif_transpose(source).convert("RGB")
+            image.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+            stored_name = f"{uuid.uuid4().hex}.jpg"
+            image.save(
+                Path(current_app.config["UPLOAD_FOLDER"]) / stored_name,
+                format="JPEG",
+                quality=86,
+                optimize=True,
+            )
+    except (UnidentifiedImageError, OSError):
+        abort(400, "The selected file could not be read as an image.")
     return f"photos/{stored_name}"
 
 

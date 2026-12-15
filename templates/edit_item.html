@@ -12,7 +12,24 @@
     <label>Quantity <input name="quantity" type="number" min="0" value="{{ item.quantity }}"></label>
     <label>
       Replace photo
-      <input name="photo" type="file" accept="image/png,image/jpeg,image/gif,image/webp">
+      {% if item.photo_path %}
+        <img
+          class="photo-preview"
+          id="edit-photo-preview"
+          src="{{ url_for('static', filename=item.photo_path) }}"
+          alt="Current photo of {{ item.name }}"
+        >
+      {% else %}
+        <img class="photo-preview" id="edit-photo-preview" hidden alt="">
+      {% endif %}
+      <input
+        name="photo"
+        type="file"
+        accept="image/png,image/jpeg,image/gif,image/webp"
+        capture="environment"
+        data-photo-converter
+        data-photo-preview="edit-photo-preview"
+      >
     </label>
     <button>Save</button>
     <button
@@ -25,3 +42,4 @@
     </button>
   </form>
 </li>
+<script src="{{ url_for('static', filename='js/photo_upload.js') }}"></script>

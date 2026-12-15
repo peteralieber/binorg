@@ -24,7 +24,10 @@
         type="file"
         accept="image/png,image/jpeg,image/gif,image/webp"
         capture="environment"
+        data-photo-converter
+        data-photo-preview="add-photo-preview"
       >
+      <img class="photo-preview" id="add-photo-preview" hidden alt="Selected photo preview">
     </label>
     <button>Add item</button>
   </form>
@@ -32,3 +35,4 @@
   <div id="add-item-status"></div>
 </section>
 <script src="{{ url_for('static', filename='js/voice_input.js') }}"></script>
+<script src="{{ url_for('static', filename='js/photo_upload.js') }}"></script>

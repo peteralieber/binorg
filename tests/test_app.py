@@ -2,6 +2,7 @@ import io
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from app import create_app, get_db
 
@@ -74,12 +75,22 @@ def test_item_lifecycle_and_search(client):
 
 def test_photo_upload_and_validation(client, app):
     create_bin(client)
+    image = io.BytesIO()
+    Image.new("RGB", (3000, 1000), "red").save(image, format="PNG")
+    image.seek(0)
     response = client.post(
         "/bins/1/items",
-        data={"name": "Tape", "photo": (io.BytesIO(b"image"), "tape.png")},
+        data={"name": "Tape", "photo": (image, "tape.png", "image/png")},
     )
     assert response.status_code == 200
-    assert len(list(Path(app.config["UPLOAD_FOLDER"]).iterdir())) == 1
+    photos = list(Path(app.config["UPLOAD_FOLDER"]).iterdir())
+    assert len(photos) == 1
+    assert photos[0].suffix == ".jpg"
+    with Image.open(photos[0]) as converted:
+        assert converted.size == (2048, 683)
+    edit_response = client.get("/items/1/edit")
+    assert b'id="edit-photo-preview"' in edit_response.data
+    assert b"photo_upload.js" in edit_response.data
     response = client.post(
         "/bins/1/items",
         data={"name": "Bad", "photo": (io.BytesIO(b"bad"), "bad.exe")},
