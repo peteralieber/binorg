@@ -30,6 +30,24 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       {% if printer_type == "nimot" %}
         <label>
+          <span>Niimbot model</span>
+          <select
+            id="niimbot-model"
+            name="niimbot_model"
+            onchange="refreshLabelPreview()"
+          >
+            {% for model in niimbot_models %}
+              <option
+                value="{{ model.key }}"
+                data-dpi="{{ model.dpi }}"
+                {% if model.key == niimbot_model.key %}selected{% endif %}
+              >
+                {{ model.name }}
+              </option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
           <span>Loaded Niimbot label stock</span>
           <select
             id="niimbot-label-stock"
@@ -40,7 +58,6 @@
               <option
                 value="{{ stock.key }}"
                 data-width-mm="{{ stock.printable_width_mm }}"
-                data-max-qr="{{ stock.width_px - 32 }}"
                 {% if stock.key == label_stock.key %}selected{% endif %}
               >
                 {{ stock.name }}
@@ -125,12 +142,18 @@
       const qrSize = document.getElementById("label-qr-size").value;
       const stockSelect = document.getElementById("niimbot-label-stock");
       const stock = stockSelect ? stockSelect.value : "";
+      const modelSelect = document.getElementById("niimbot-model");
+      const model = modelSelect ? modelSelect.value : "";
       if (stockSelect) {
-        const option = stockSelect.selectedOptions[0];
-        document.getElementById("label-qr-size").max = option.dataset.maxQr;
-        preview.style.setProperty("--label-width", `${option.dataset.widthMm}mm`);
+        const stockOption = stockSelect.selectedOptions[0];
+        const modelOption = modelSelect.selectedOptions[0];
+        const maxQr = Math.floor(
+          Number(stockOption.dataset.widthMm) * Number(modelOption.dataset.dpi) / 25.4
+        ) - 32;
+        document.getElementById("label-qr-size").max = maxQr;
+        preview.style.setProperty("--label-width", `${stockOption.dataset.widthMm}mm`);
       }
-      preview.src = `{{ url_for('label_preview', bin_id=preview_bin.id) if preview_bin else '' }}?font_size=${fontSize}&bold=${bold}&qr_size=${qrSize}&label_stock=${stock}`;
+      preview.src = `{{ url_for('label_preview', bin_id=preview_bin.id) if preview_bin else '' }}?font_size=${fontSize}&bold=${bold}&qr_size=${qrSize}&label_stock=${stock}&model=${model}&boundary=1`;
     }
   </script>
 </section>

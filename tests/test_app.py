@@ -149,6 +149,7 @@ def test_niimbot_print_uses_production_ble_path(client, app, monkeypatch):
         0x03: 0x04,
         0x13: 0x14,
         0xE3: 0xE4,
+        0xA3: 0xB3,
         0xF3: 0xF4,
     }
 
@@ -174,8 +175,13 @@ def test_niimbot_print_uses_production_ble_path(client, app, monkeypatch):
             writes.append(bytes(data))
             command = data[3] if data[:1] == b"\x03" else data[2]
             if command in response_types:
+                payload = (
+                    b"\x00\x01" + bytes(8)
+                    if command == 0xA3
+                    else b"\x01"
+                )
                 self._notification_handler(
-                    characteristic, printer.build_packet(response_types[command], b"\x01")
+                    characteristic, printer.build_packet(response_types[command], payload)
                 )
 
     async def discover(address):
@@ -198,7 +204,21 @@ def test_niimbot_print_uses_production_ble_path(client, app, monkeypatch):
         sum(packet[2] == 0x85 for packet in writes if packet[:2] == b"\x55\x55")
         > 100
     )
+    start_packet = next(
+        packet
+        for packet in writes
+        if packet[:2] == b"\x55\x55" and packet[2] == 0x01
+    )
+    assert start_packet[3] == 9
+    row_packet = next(
+        packet
+        for packet in writes
+        if packet[:2] == b"\x55\x55" and packet[2] == 0x85
+    )
+    assert len(row_packet[4:-3]) == 78
+    assert int.from_bytes(row_packet[7:9], "little") >= 0
     assert any(packet[2] == 0xF3 for packet in writes if packet[:2] == b"\x55\x55")
+    assert sum(packet[2] == 0xA3 for packet in writes) >= 1
 
 
 @pytest.mark.skipif(
@@ -242,8 +262,14 @@ def test_label_preview_matches_configured_printer(client, app):
     response = client.get("/bins/1/label-preview.png")
     assert response.status_code == 200
     with Image.open(io.BytesIO(response.data)) as preview:
-        assert preview.size[0] == 384
+        assert preview.size[0] == 567
         assert preview.size[1] > 180
+        if preview.mode == "RGB":
+            assert not any(
+                preview.getpixel((x, y)) == (255, 0, 0)
+                for y in range(preview.height)
+                for x in range(preview.width)
+            )
 
     app.config["PRINTER_TYPE"] = "zpl"
     response = client.get("/bins/1/label-preview.png")
@@ -269,12 +295,12 @@ def test_label_style_is_saved_and_used_for_preview_and_print(client, app, monkey
     with Image.open(io.BytesIO(small.data)) as small_preview:
         with Image.open(io.BytesIO(large.data)) as large_preview:
             assert large_preview.size[1] > small_preview.size[1]
-            assert large_preview.size[0] == 384
+            assert large_preview.size[0] == 567
 
     invalid = client.post("/settings/printer", data={"font_size": "101", "qr_size": "180"})
     assert invalid.status_code == 400
     invalid_qr = client.post(
-        "/settings/printer", data={"font_size": "36", "qr_size": "400"}
+        "/settings/printer", data={"font_size": "36", "qr_size": "600"}
     )
     assert invalid_qr.status_code == 400
     saved = client.post(
@@ -286,6 +312,7 @@ def test_label_style_is_saved_and_used_for_preview_and_print(client, app, monkey
     assert (
         b"/bins/1/label-preview.png?"
         b"font_size=72&amp;bold=1&amp;qr_size=320&amp;label_stock=50x30"
+        b"&amp;model=b1-pro&amp;boundary=1"
         in saved.data
     )
     with app.app_context():
@@ -315,12 +342,14 @@ def test_label_style_is_saved_and_used_for_preview_and_print(client, app, monkey
         bold,
         qr_size,
         label_stock,
+        model,
     ):
         captured.update(
             font_size=font_size,
             bold=bold,
             qr_size=qr_size,
             stock=label_stock.key,
+            model=model.key,
         )
         return True
 
@@ -331,6 +360,7 @@ def test_label_style_is_saved_and_used_for_preview_and_print(client, app, monkey
         "bold": True,
         "qr_size": 320,
         "stock": "50x30",
+        "model": "b1-pro",
     }
 
 
@@ -361,14 +391,14 @@ def test_niimbot_label_stock_marks_boundary_and_blocks_print(client, app):
     assert saved.status_code == 200
     assert b"on 50 x 30 mm" in saved.data
 
-    preview = client.get("/bins/1/label-preview.png")
+    preview = client.get("/bins/1/label-preview.png?boundary=1")
     with Image.open(io.BytesIO(preview.data)) as image:
-        assert image.size[0] == 384
-        assert image.size[1] > 240
-        assert any(image.getpixel((x, 239)) != (255, 255, 255) for x in range(384))
+        assert image.size[0] == 567
+        assert image.size[1] > 354
+        assert any(image.getpixel((x, 353)) != (255, 255, 255) for x in range(567))
         assert all(
-            any(image.getpixel((x, y)) == (255, 0, 0) for x in range(384))
-            for y in range(237, 240)
+            any(image.getpixel((x, y)) == (255, 0, 0) for x in range(567))
+            for y in range(351, 354)
         )
 
     blocked = client.post("/bins/1/print_combined")
@@ -404,9 +434,11 @@ def test_niimbot_settings_reject_unknown_stock_and_use_narrow_width(client):
         },
     )
     assert saved.status_code == 200
-    with Image.open(io.BytesIO(client.get("/bins/1/label-preview.png").data)) as image:
-        assert image.size == (320, 263)
-        assert any(image.getpixel((x, 239)) == (255, 0, 0) for x in range(320))
+    with Image.open(
+        io.BytesIO(client.get("/bins/1/label-preview.png?boundary=1").data)
+    ) as image:
+        assert image.size == (472, 354)
+        assert any(image.getpixel((x, 353)) == (255, 0, 0) for x in range(472))
 
 
 def test_zpl_print_sends_preview_raster(client, app, monkeypatch):
@@ -514,6 +546,9 @@ def test_quantity_controls_and_printer_settings(client):
     assert b"nimot" in response.data
     assert b"red dotted line" in response.data
     assert b"red dotted line is the label end" in response.data
+    assert b"name=\"niimbot_model\"" in response.data
+    assert b"B1 Pro (300 dpi)" in response.data
+    assert b"B1 / B1 SE (203 dpi)" in response.data
     assert b'name="font_size"' in response.data
     assert b'name="bold"' in response.data
     assert b'name="qr_size"' in response.data
@@ -521,7 +556,7 @@ def test_quantity_controls_and_printer_settings(client):
     assert b"50 x 30 mm" in response.data
     assert b"40 x 30 mm" in response.data
     assert b'max="100"' in response.data
-    assert b'max="352"' in response.data
+    assert b'max="535"' in response.data
     assert b'id="settings-label-preview"' in response.data
     content = response.data.decode()
     assert content.index('name="qr_size"') < content.index('id="settings-label-preview"')

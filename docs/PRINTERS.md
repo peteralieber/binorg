@@ -17,12 +17,20 @@ The address is optional when exactly one B1/B21-family printer is advertising. W
 The Niimbot protocol is frame-based rather than plain ESC/POS. Binorg sends the image as Niimbot row packets and waits for command acknowledgements.
 
 The **Printers** page includes known B1/B1 Pro stock sizes. Select the dimensions
-printed on the loaded roll (for example, `50 x 30 mm`). Binorg renders into the
-stock's printable width. A red dotted line in the preview marks the stock's feed
+printed on the loaded roll (for example, `50 x 30 mm`) and the printer model.
+The B1/B1 SE profile uses 203 dpi and 384-dot rows; the B1 Pro profile uses
+300 dpi and 576-dot rows. Binorg renders into the stock's printable width and
+pads narrower stock to the selected printhead. A red dotted line in the settings
+preview marks the stock's feed
 boundary; Binorg blocks the thermal print when content extends beyond it. This
 prevents cropped text or a long composition from sending rows into the next
 die-cut label and causing the printer to disconnect without a completion
 acknowledgement.
+
+The B1 Pro protocol sends the full raster, waits for the `PageEnd` acknowledgement,
+then polls `PrintStatus` until the printer reports that the page finished. Only then
+does Binorg send `PrintEnd`. The red boundary is preview-only and is never sent by
+the thermal transport or included in the browser's **Print QR label** output.
 
 Bin pages and browser-print pages show the label image at the physical width used by
 the configured transport. The preview therefore follows `BINORG_PRINTER_TYPE`. The

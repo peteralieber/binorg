@@ -22,6 +22,7 @@ MAX_LABEL_FONT_SIZE = 100
 DEFAULT_LABEL_QR_SIZE = 180
 MIN_LABEL_QR_SIZE = 80
 DEFAULT_NIIMBOT_LABEL_STOCK = "50x30"
+DEFAULT_NIIMBOT_MODEL = "b1-pro"
 _resolved_niimbot_addresses: dict[str, str] = {}
 
 
@@ -51,13 +52,32 @@ class LabelStock:
     def printable_width_mm(self) -> float:
         return min(self.width_mm, 48)
 
-    @property
-    def width_px(self) -> int:
-        return round(self.printable_width_mm * 8)
+    def width_px(self, model: "NiimbotPrinterModel") -> int:
+        return round(self.printable_width_mm * model.dots_per_mm)
+
+    def height_px(self, model: "NiimbotPrinterModel") -> int:
+        return round(self.length_mm * model.dots_per_mm)
+
+
+@dataclass(frozen=True)
+class NiimbotPrinterModel:
+    key: str
+    name: str
+    dpi: int
+    raster_width_px: int
 
     @property
-    def height_px(self) -> int:
-        return round(self.length_mm * 8)
+    def dots_per_mm(self) -> float:
+        return self.dpi / 25.4
+
+
+NIIMBOT_PRINTER_MODELS = {
+    model.key: model
+    for model in (
+        NiimbotPrinterModel("b1", "B1 / B1 SE (203 dpi)", 203, 384),
+        NiimbotPrinterModel("b1-pro", "B1 Pro (300 dpi)", 300, 576),
+    )
+}
 
 
 NIIMBOT_LABEL_STOCKS = {
@@ -83,9 +103,9 @@ LABEL_PROFILES = {
         "nimot",
         "Niimbot",
         48,
-        384,
-        384,
-        "384-dot raster label at 203 dpi",
+        576,
+        535,
+        "DPI follows the selected Niimbot model",
     ),
     "cups": LabelProfile(
         "cups",
@@ -204,6 +224,7 @@ def generate_label_preview(
     qr_size: int = DEFAULT_LABEL_QR_SIZE,
     width_px: int = 384,
     max_height_px: int | None = None,
+    show_boundary: bool = False,
 ) -> Image.Image:
     if printer_type in {"nimot", "cups"}:
         label = generate_label_image(
@@ -215,7 +236,7 @@ def generate_label_preview(
             qr_size,
             width_px,
         )
-        if printer_type == "nimot" and max_height_px is not None:
+        if printer_type == "nimot" and max_height_px is not None and show_boundary:
             label = label.convert("RGB")
             if label.height < max_height_px:
                 bounded = Image.new("RGB", (label.width, max_height_px), "white")
@@ -256,6 +277,20 @@ def convert_image_to_raster(image: Image.Image) -> bytes:
                     byte |= 1 << (7 - bit)
             raster.append(byte)
     return bytes(raster)
+
+
+def pad_label_to_printhead(
+    image: Image.Image, model: NiimbotPrinterModel
+) -> Image.Image:
+    if image.width == model.raster_width_px:
+        return image
+    if image.width > model.raster_width_px:
+        raise ValueError(
+            f"Niimbot {model.name} printhead is {model.raster_width_px} pixels wide."
+        )
+    padded = Image.new("1", (model.raster_width_px, image.height), 1)
+    padded.paste(image, ((model.raster_width_px - image.width) // 2, 0))
+    return padded
 
 
 def build_packet(command: int, payload: bytes = b"") -> bytes:
@@ -357,10 +392,11 @@ async def _command(
     command: int,
     payload: bytes = b"",
     response: int | None = None,
-) -> None:
+) -> bytes | None:
     await client.write_gatt_char(characteristic, build_packet(command, payload), response=False)
     if response is not None:
-        await _wait_for_packet(responses, response)
+        return await _wait_for_packet(responses, response)
+    return None
 
 
 async def print_bin_label(
@@ -373,6 +409,7 @@ async def print_bin_label(
     bold: bool = False,
     qr_size: int = DEFAULT_LABEL_QR_SIZE,
     label_stock: LabelStock = NIIMBOT_LABEL_STOCKS[DEFAULT_NIIMBOT_LABEL_STOCK],
+    model: NiimbotPrinterModel = NIIMBOT_PRINTER_MODELS[DEFAULT_NIIMBOT_MODEL],
 ) -> bool:
     image = generate_label_image(
         qr_path,
@@ -381,17 +418,16 @@ async def print_bin_label(
         font_size,
         bold,
         qr_size,
-        label_stock.width_px,
+        label_stock.width_px(model),
     )
     width, height = image.size
-    if width > 384:
-        raise ValueError("Niimbot labels cannot be wider than 384 pixels.")
-    if height > label_stock.height_px:
+    if height > label_stock.height_px(model):
         raise LabelDoesNotFitError(
-            f"Label is {image.height / 8:.1f} mm long, but the selected "
+            f"Label is {image.height / model.dots_per_mm:.1f} mm long, but the selected "
             f"{label_stock.name} stock is only {label_stock.length_mm:g} mm long. "
             "Reduce the QR code or text size, or select a longer stock in Printer settings."
         )
+    image = pad_label_to_printhead(image, model)
     raster = convert_image_to_raster(image)
 
     cache_key = address.upper() if address else "auto"
@@ -406,7 +442,7 @@ async def print_bin_label(
         _resolved_niimbot_addresses[cache_key] = device.address
     logger.info("Connecting to Niimbot printer %s", target)
     try:
-        return await _print_niimbot_image(target, characteristic, image, raster)
+        return await _print_niimbot_image(target, characteristic, image, raster, model)
     except Exception:
         _resolved_niimbot_addresses.pop(cache_key, None)
         raise
@@ -417,6 +453,7 @@ async def _print_niimbot_image(
     characteristic: str,
     image: Image.Image,
     raster: bytes,
+    model: NiimbotPrinterModel,
 ) -> bool:
     width, height = image.size
     async with BleakClient(target, timeout=15) as client:
@@ -434,7 +471,20 @@ async def _print_niimbot_image(
         logger.info("Initializing Niimbot print job")
         await _command(client, write_characteristic, responses, 0x21, b"\x03", 0x31)
         await _command(client, write_characteristic, responses, 0x23, b"\x01", 0x33)
-        await _command(client, write_characteristic, responses, 0x01, b"\x01", 0x02)
+        print_start_payload = b"\x00\x01" + bytes(7) if model.key == "b1-pro" else b"\x01"
+        await _command(
+            client,
+            write_characteristic,
+            responses,
+            0x01,
+            print_start_payload,
+            0x02,
+        )
+        if model.key == "b1-pro":
+            await client.write_gatt_char(
+                write_characteristic, build_packet(0xA3), response=False
+            )
+            await asyncio.sleep(0.03)
         await _command(client, write_characteristic, responses, 0x03, b"\x01", 0x04)
         dimensions = (
             height.to_bytes(2, "big")
@@ -444,24 +494,51 @@ async def _print_niimbot_image(
         )
         await _command(client, write_characteristic, responses, 0x13, dimensions, 0x14)
 
-        row_size = width // 8
+        row_size = (width + 7) // 8
         logger.info("Sending %s image rows to Niimbot printer", height)
         for row in range(height):
             offset = row * row_size
+            row_raster = raster[offset : offset + row_size]
+            black_dots = sum(value.bit_count() for value in row_raster)
             payload = (
                 row.to_bytes(2, "big")
-                + b"\x00\x00\x00\x01"
-                + raster[offset : offset + row_size]
+                + b"\x00"
+                + black_dots.to_bytes(2, "little")
+                + b"\x01"
+                + row_raster
             )
             await client.write_gatt_char(
                 write_characteristic, build_packet(0x85, payload), response=False
             )
-            await asyncio.sleep(0.005)
+            await asyncio.sleep(0.01)
 
         try:
             await _command(client, write_characteristic, responses, 0xE3, b"\x01", 0xE4)
         except TimeoutError:
             logger.warning("Niimbot did not acknowledge the end of image data")
+        if model.key == "b1-pro":
+            completed_pages = 0
+            deadline = asyncio.get_running_loop().time() + 15
+            while completed_pages < 1:
+                status_packet = await _command(
+                    client,
+                    write_characteristic,
+                    responses,
+                    0xA3,
+                    response=0xB3,
+                )
+                assert status_packet is not None
+                status_payload = status_packet[4:-3]
+                if len(status_payload) >= 2:
+                    completed_pages = int.from_bytes(status_payload[:2], "big")
+                logger.info("Niimbot page completion count: %s", completed_pages)
+                if completed_pages >= 1:
+                    break
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise TimeoutError(
+                        "Niimbot did not finish printing the label in time."
+                    )
+                await asyncio.sleep(0.04)
         try:
             await _command(client, write_characteristic, responses, 0xF3, b"\x01", 0xF4)
         except TimeoutError:
