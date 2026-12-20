@@ -23,37 +23,13 @@
   {% if label_profile %}
     <h3>Print preview</h3>
     <form
-      class="form"
+      class="form label-settings-form"
       hx-post="{{ url_for('printer_settings') }}"
       hx-target="#app-content"
     >
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label>
-        Label font size
-        <input
-          id="label-font-size"
-          name="font_size"
-          type="range"
-          min="{{ min_label_font_size }}"
-          max="{{ max_label_font_size }}"
-          value="{{ label_font_size }}"
-          oninput="document.getElementById('font-size-output').value = this.value; refreshLabelPreview()"
-        >
-        <output id="font-size-output">{{ label_font_size }}</output> px
-      </label>
-      <label>
-        <input
-          id="label-bold"
-          name="bold"
-          type="checkbox"
-          value="1"
-          {% if label_bold %}checked{% endif %}
-          onchange="refreshLabelPreview()"
-        >
-        Bold text
-      </label>
-      <label>
-        QR code size
+      <label class="range-field">
+        <span>QR code size</span>
         <input
           id="label-qr-size"
           name="qr_size"
@@ -63,25 +39,51 @@
           value="{{ label_qr_size }}"
           oninput="document.getElementById('qr-size-output').value = this.value; refreshLabelPreview()"
         >
-        <output id="qr-size-output">{{ label_qr_size }}</output> px
+        <span class="range-value"><output id="qr-size-output">{{ label_qr_size }}</output> px</span>
+      </label>
+
+      {% if preview_bin %}
+        <figure
+          class="label-preview settings-label-preview"
+          style="--label-width: {{ label_profile.width_mm }}mm"
+        >
+          <img
+            id="settings-label-preview"
+            src="{{ url_for('label_preview', bin_id=preview_bin.id) }}"
+            alt="Label preview at selected font size"
+          >
+          <figcaption>Preview for {{ preview_bin.name }}</figcaption>
+        </figure>
+      {% endif %}
+
+      <label class="checkbox-field">
+        <input
+          id="label-bold"
+          name="bold"
+          type="checkbox"
+          value="1"
+          {% if label_bold %}checked{% endif %}
+          onchange="refreshLabelPreview()"
+        >
+        <span>Bold text</span>
+      </label>
+      <label class="range-field">
+        <span>Label font size</span>
+        <input
+          id="label-font-size"
+          name="font_size"
+          type="range"
+          min="{{ min_label_font_size }}"
+          max="{{ max_label_font_size }}"
+          value="{{ label_font_size }}"
+          oninput="document.getElementById('font-size-output').value = this.value; refreshLabelPreview()"
+        >
+        <span class="range-value"><output id="font-size-output">{{ label_font_size }}</output> px</span>
       </label>
       <button>Save label settings</button>
     </form>
     {% if message %}<p role="status">{{ message }}</p>{% endif %}
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-    {% if preview_bin %}
-      <figure
-        class="label-preview settings-label-preview"
-        style="--label-width: {{ label_profile.width_mm }}mm"
-      >
-        <img
-          id="settings-label-preview"
-          src="{{ url_for('label_preview', bin_id=preview_bin.id) }}"
-          alt="Label preview at selected font size"
-        >
-        <figcaption>Preview for {{ preview_bin.name }}</figcaption>
-      </figure>
-    {% endif %}
     <p>
       Label previews use the configured {{ label_profile.name }} profile:
       {{ label_profile.description }}. The current printer adapters do not report

@@ -423,3 +423,8 @@ def test_quantity_controls_and_printer_settings(client):
     assert b'max="100"' in response.data
     assert b'max="384"' in response.data
     assert b'id="settings-label-preview"' in response.data
+    content = response.data.decode()
+    assert content.index('name="qr_size"') < content.index('id="settings-label-preview"')
+    assert content.index('id="settings-label-preview"') < content.index('name="bold"')
+    assert content.index('name="bold"') < content.index('name="font_size"')
+    assert content.index('name="font_size"') < content.index("Save label settings")
