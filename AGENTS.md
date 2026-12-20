@@ -10,7 +10,7 @@
 
 Run Python changes through `uv`; do not use `pip` to mutate the project environment. Keep `uv.lock` synchronized with `pyproject.toml`.
 
-The CI matrix covers Python 3.11 through 3.15. The declared floor is 3.11, and dependency versions are pinned exactly to preserve reproducible installs. Use `uv sync --locked --all-groups --python <version>` when checking a specific supported interpreter.
+Python 3.11 through 3.15 are supported and should be checked locally when compatibility matters. The declared floor is 3.11, and dependency versions are pinned exactly to preserve reproducible installs. Use `uv sync --locked --all-groups --python <version>` when checking a specific supported interpreter.
 
 An opt-in live hardware test exists at `tests/test_app.py::test_live_niimbot_print_uses_production_path`. Enable it with `BINORG_LIVE_PRINTER_TEST=1`; optionally set `BINORG_LIVE_PRINTER_ADDRESS` when multiple printers are nearby. This test sends a real label, so run it only when the printer is powered on and printing is intended.
 
@@ -35,7 +35,7 @@ Printer requests enter through `/bins/<id>/print_combined` in `app.py`. Niimbot 
 - User-upload paths must stay relative to `static/`, be passed through `secure_filename`, and be validated by Pillow on the server. Preserve generated QR and photo lifecycle behavior when changing item or bin flows.
 - Keep printer protocol work in `printer.py`; route code should select the configured transport and translate transport failures into an HTTP response and server log.
 - Tests use `create_app(test_config)` with temporary database, upload, and QR directories. Exercise routes through Flask's test client for production behavior; mock only the external BLE boundary unless the live-printer test is explicitly enabled.
-- CI treats `sqlite3` `ResourceWarning` leaks as errors. Register teardown handlers before operations that open request/app-context database connections.
+- The full local test command treats `sqlite3` `ResourceWarning` leaks as errors. Register teardown handlers before operations that open request/app-context database connections.
 - Camera scanning and browser dictation require a secure context; document `localhost`/HTTPS assumptions when changing those flows.
 
 ## Agent workflow

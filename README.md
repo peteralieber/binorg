@@ -103,10 +103,13 @@ export BINORG_PRINTER_ZPL_PORT='9100'
 uv run gunicorn --bind 0.0.0.0:8000 app:app
 ```
 
-## Tests
+## Local verification
+
+Checks are intentionally run locally; this repository does not include cloud or GitHub-hosted CI automation.
 
 ```sh
-uv run python -m pytest -q
+uv sync --locked --all-groups
+uv run python -W error::ResourceWarning -m pytest -q
 ```
 
 ## Operations
