@@ -1,15 +1,18 @@
 <li id="item-{{ item.id }}">
   {% if item.photo_path %}
-    <img
+    <div class="item-photo"><img
       class="photo"
       src="{{ url_for('static', filename=item.photo_path) }}"
       alt="Photo of {{ item.name }}"
-    >
+    ></div>
+  {% else %}
+    <div class="item-photo item-photo-empty" aria-hidden="true">NO<br>IMG</div>
   {% endif %}
-  <strong>{{ item.name }}</strong> — {{ item.quantity }}
-  {% if item.description %}
-    <span>{{ item.description }}</span>
-  {% endif %}
+  <div class="item-data">
+    <div class="item-name-row"><strong>{{ item.name }}</strong></div>
+    <p>{{ item.description or "No description" }}</p>
+  </div>
+  <div class="item-actions">
   <span class="quantity-control">
     Quantity: {{ item.quantity }}
     <button
@@ -41,4 +44,5 @@
   >
     Delete
   </button>
+  </div>
 </li>

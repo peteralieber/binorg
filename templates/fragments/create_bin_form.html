@@ -1,8 +1,9 @@
 <section id="create-bin">
-  <h2>Create a bin</h2>
+  <div class="page-heading"><div><p class="eyebrow">03 / Bin configuration</p><h1>Create a bin</h1></div></div>
   {% if error %}
     <p class="error">{{ error }}</p>
   {% endif %}
+  <div class="form-panel"><div class="panel-index">NEW / BIN</div>
   <form
     method="post"
     class="form"
@@ -14,8 +15,9 @@
     {% if request.args.get('continue') == 'add-item' %}
       <input type="hidden" name="continue" value="add-item">
     {% endif %}
-    <label>Name <input name="name" required autofocus></label>
-    <label>Description <textarea name="description"></textarea></label>
+    <label><span>Name</span><input name="name" required autofocus></label>
+    <label><span>Description</span><textarea name="description" rows="5"></textarea></label>
     <button>Create bin</button>
   </form>
+  </div>
 </section>

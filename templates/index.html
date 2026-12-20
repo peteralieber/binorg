@@ -1,34 +1,54 @@
 {% extends "base.html" %}
 
 {% block content %}
-<label for="search">Find an item</label>
-<input
-  id="search"
-  name="q"
-  type="search"
-  placeholder="Search items"
-  hx-get="{{ url_for('search') }}"
-  hx-trigger="input changed delay:300ms"
-  hx-target="#search-results"
->
-<section id="search-results"></section>
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">01 / Stock register</p>
+    <h1>Inventory index</h1>
+  </div>
+  <div class="heading-count"><span>{{ bins|length }}</span><small>Active bins</small></div>
+</section>
 
-<h2>Bins</h2>
-<ul class="cards">
-  {% for bin in bins %}
-    <li>
-      <a
-        href="{{ url_for('view_bin', bin_id=bin.id) }}"
-        hx-get="{{ url_for('view_bin', bin_id=bin.id) }}"
-        hx-target="#app-content"
-        hx-push-url="true"
-      >
-        <strong>{{ bin.name }}</strong>
-        <span>{{ bin.description }}</span>
-      </a>
-    </li>
-  {% else %}
-    <li>No bins yet. <a href="{{ url_for('create_bin') }}">Create one</a>.</li>
-  {% endfor %}
-</ul>
+<section class="search-console" aria-label="Item search">
+  <label for="search"><span>Search</span> Find an item</label>
+  <div class="search-field">
+    <span aria-hidden="true">⌕</span>
+    <input
+      id="search"
+      name="q"
+      type="search"
+      placeholder="Name or description"
+      hx-get="{{ url_for('search') }}"
+      hx-trigger="input changed delay:300ms"
+      hx-target="#search-results"
+    >
+  </div>
+  <section id="search-results"></section>
+</section>
+
+<section class="index-register">
+  <div class="section-rule">
+    <h2>Storage bins</h2>
+    <span>{{ "%02d"|format(bins|length) }} records</span>
+  </div>
+  <ul class="cards">
+    {% for bin in bins %}
+      <li>
+        <a
+          href="{{ url_for('view_bin', bin_id=bin.id) }}"
+          hx-get="{{ url_for('view_bin', bin_id=bin.id) }}"
+          hx-target="#app-content"
+          hx-push-url="true"
+        >
+          <span class="card-code">BIN / {{ "%03d"|format(bin.id) }}</span>
+          <strong>{{ bin.name }}</strong>
+          <span class="card-description">{{ bin.description or "No description" }}</span>
+          <span class="card-action">Open register <b>→</b></span>
+        </a>
+      </li>
+    {% else %}
+      <li class="empty-card"><span>No bins recorded.</span><a href="{{ url_for('create_bin') }}">Create the first bin →</a></li>
+    {% endfor %}
+  </ul>
+</section>
 {% endblock %}

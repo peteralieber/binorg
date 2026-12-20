@@ -1,13 +1,20 @@
 <section id="scan-bin">
-  <h2>Scan a bin label</h2>
-  <p>Allow camera access, point it at a Binorg QR label, or use a USB QR scanner.</p>
-  <video id="camera" autoplay playsinline></video>
-  <form id="scan-input-form">
+  <div class="page-heading"><div><p class="eyebrow">04 / Optical input</p><h1>Scan a bin label</h1></div></div>
+  <div class="scan-grid">
+  <div class="camera-panel">
+    <div class="camera-label"><span>CAMERA / 01</span></div>
+    <div class="camera-frame"><video id="camera" autoplay playsinline></video></div>
+  </div>
+  <div class="scan-controls">
+  <p class="scan-instruction">Allow camera access, point it at a Binorg QR label, or use a USB QR scanner.</p>
+  <form id="scan-input-form" class="form">
     <label for="scan-input">USB scanner input</label>
     <input id="scan-input" name="scan-input" type="text" autocomplete="off" autofocus>
     <button type="submit">Open bin</button>
   </form>
-  <p id="scan-status">Starting camera…</p>
+  <p id="scan-status" class="status-line">Starting camera…</p>
+  </div>
+  </div>
 </section>
 <script src="{{ url_for('static', filename='js/jsQR.min.js') }}"></script>
 <script src="{{ url_for('static', filename='js/qr_scanner.js') }}"></script>

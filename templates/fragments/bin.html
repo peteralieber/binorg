@@ -1,7 +1,8 @@
 <section class="bin-header">
-  <div>
+  <div class="bin-title">
+    <p class="eyebrow">BIN / {{ "%03d"|format(bin.id) }}</p>
     <h2>{{ bin.name }}</h2>
-    <p>{{ bin.description }}</p>
+    <p>{{ bin.description or "No description recorded" }}</p>
   </div>
   {% if bin.qr_code_path and label_profile %}
     <figure
@@ -19,8 +20,8 @@
   {% endif %}
 </section>
 
-<p>
-  <a href="{{ url_for('print_bin_labels', bin_id=bin.id) }}" target="_blank">Print QR label</a>
+<div class="bin-actions">
+  <a class="button-link" href="{{ url_for('print_bin_labels', bin_id=bin.id) }}" target="_blank">Print QR label</a>
   <button
     data-print-button
     hx-post="{{ url_for('print_combined', bin_id=bin.id) }}"
@@ -31,27 +32,22 @@
     Print thermal label
   </button>
   <span id="print-status" role="status" aria-live="polite"></span>
-</p>
-
-<h3>Items</h3>
-<div id="item-list">
-  {% include "bin_items.html" %}
 </div>
 
-<h3>Add an item</h3>
-<form
-  class="form"
-  hx-post="{{ url_for('add_item', bin_id=bin.id) }}"
-  hx-target="#item-list"
-  enctype="multipart/form-data"
->
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <label>Name <input name="name" required></label>
-  <label>Description <input name="description"></label>
-  <label>Quantity <input name="quantity" type="number" min="0" value="1"></label>
-  <label>
-    Photo
-    <input name="photo" type="file" accept="image/png,image/jpeg,image/gif,image/webp">
-  </label>
-  <button>Add item</button>
-</form>
+<div class="bin-grid">
+  <section class="items-panel">
+    <div class="section-rule"><h3>Registered items</h3><span>Stock register</span></div>
+    <div id="item-list">{% include "bin_items.html" %}</div>
+  </section>
+  <section class="add-panel">
+    <div class="section-rule"><h3>Add item</h3><span>Input / 01</span></div>
+    <form class="form" hx-post="{{ url_for('add_item', bin_id=bin.id) }}" hx-target="#item-list" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label><span>Name</span><input name="name" required></label>
+      <label><span>Description</span><input name="description"></label>
+      <label><span>Quantity</span><input name="quantity" type="number" min="0" value="1"></label>
+      <label><span>Photo</span><input name="photo" type="file" accept="image/png,image/jpeg,image/gif,image/webp"></label>
+      <button>Add item</button>
+    </form>
+  </section>
+</div>

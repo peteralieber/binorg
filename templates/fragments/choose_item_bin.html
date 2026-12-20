@@ -1,5 +1,5 @@
 <section id="choose-item-bin">
-  <h2>Add an item</h2>
+  <div class="page-heading"><div><p class="eyebrow">02 / Stock entry</p><h1>Add an item</h1></div></div>
   <p>Choose an existing bin or create a new one.</p>
   <div class="action-grid">
     <a class="button" href="{{ url_for('scan_page') }}">Scan a bin</a>
@@ -12,8 +12,10 @@
       {% for bin in bins %}
         <li>
           <a href="{{ url_for('new_item', bin_id=bin.id) }}">
+            <span class="card-code">BIN / {{ "%03d"|format(bin.id) }}</span>
             <strong>{{ bin.name }}</strong>
-            <span>{{ bin.description }}</span>
+            <span class="card-description">{{ bin.description or "No description" }}</span>
+            <span class="card-action">Add item <b>→</b></span>
           </a>
         </li>
       {% endfor %}
