@@ -5,6 +5,7 @@ import logging
 import socket
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from bleak import BleakClient, BleakScanner
@@ -15,6 +16,36 @@ logger = logging.getLogger(__name__)
 
 NIIMBOT_SERVICE_UUID = "e7810a71-73ae-499d-8c15-faa9aef0c3f2"
 NIIMBOT_CHARACTERISTIC_UUID = "bef8d6c9-9c21-4c9e-b632-bd58c1009f9f"
+
+
+@dataclass(frozen=True)
+class LabelProfile:
+    printer_type: str
+    name: str
+    width_mm: float
+    description: str
+
+
+LABEL_PROFILES = {
+    "nimot": LabelProfile(
+        "nimot",
+        "Niimbot",
+        48,
+        "384-dot raster label at 203 dpi",
+    ),
+    "cups": LabelProfile(
+        "cups",
+        "CUPS",
+        62,
+        "Rendered to the configured 62 mm CUPS stock",
+    ),
+    "zpl": LabelProfile(
+        "zpl",
+        "ZPL",
+        50.8,
+        "203 dpi ZPL label",
+    ),
+}
 
 
 def generate_label_image(qr_path: Path, name: str, description: str) -> Image.Image:
@@ -34,18 +65,34 @@ def generate_label_image(qr_path: Path, name: str, description: str) -> Image.Im
     return label
 
 
+def generate_zpl_label_image(qr_path: Path, name: str, description: str) -> Image.Image:
+    label = Image.new("1", (406, 600), 1)
+    label.paste(generate_label_image(qr_path, name, description), (11, 16))
+    return label
+
+
+def generate_label_preview(
+    printer_type: str, qr_path: Path, name: str, description: str
+) -> Image.Image:
+    if printer_type in {"nimot", "cups"}:
+        return generate_label_image(qr_path, name, description)
+    if printer_type == "zpl":
+        return generate_zpl_label_image(qr_path, name, description)
+    raise ValueError(f"Unknown printer type: {printer_type}.")
+
+
 def convert_image_to_raster(image: Image.Image) -> bytes:
     image = image.convert("1")
     width, height = image.size
-    if width % 8:
-        raise ValueError("Label image width must be divisible by eight.")
     raster = bytearray()
     pixels = image.load()
+    row_size = (width + 7) // 8
     for y in range(height):
-        for x in range(0, width, 8):
+        for byte_index in range(row_size):
             byte = 0
             for bit in range(8):
-                if pixels[x + bit, y] == 0:
+                x = byte_index * 8 + bit
+                if x < width and pixels[x, y] == 0:
                     byte |= 1 << (7 - bit)
             raster.append(byte)
     return bytes(raster)
@@ -231,24 +278,23 @@ def print_via_cups(qr_path: Path, name: str, description: str, queue: str) -> No
 def print_via_zpl_network(
     host: str,
     port: int,
-    qr_data: str,
+    qr_path: Path,
     name: str,
     description: str,
 ) -> None:
-    escape = lambda value: value.replace("^", "\\^").replace("~", "\\~")
+    image = generate_zpl_label_image(qr_path, name, description)
+    width, height = image.size
+    row_size = (width + 7) // 8
+    raster = convert_image_to_raster(image)
+    hex_raster = raster.hex().upper()
     zpl = (
         "^XA"
-        "^PW406^LL600"
+        f"^PW{width}^LL{height}"
+        "^FO0,0"
+        f"^GFA,{len(raster)},{len(raster)},{row_size},{hex_raster}"
+        "^FS"
         "^CI28"
-        "^FO32,32^BQN,2,6^FDMA,"
-        + escape(qr_data)
-        + "^FS"
-        "^FO32,360^FB342,3,0,C^FD"
-        + escape(name)
-        + "^FS"
     )
-    if description:
-        zpl += "^FO32,460^FB342,2,0,C^FD" + escape(description) + "^FS"
     zpl += "^XZ"
     with socket.create_connection((host, port), timeout=10) as connection:
         connection.sendall(zpl.encode("utf-8"))

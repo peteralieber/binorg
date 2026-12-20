@@ -141,6 +141,29 @@ button.secondary {
   image-rendering: pixelated;
 }
 
+.label-preview {
+  display: grid;
+  flex: 0 0 auto;
+  justify-items: center;
+  gap: 0.35rem;
+  margin: 0;
+}
+
+.label-preview img {
+  display: block;
+  width: var(--label-width);
+  max-width: 100%;
+  height: auto;
+  background: white;
+  image-rendering: pixelated;
+  box-shadow: 0 0 0 1px #cbd8ce, 0 0.2rem 0.65rem rgb(29 42 34 / 12%);
+}
+
+.label-preview figcaption {
+  color: #546259;
+  font-size: 0.8rem;
+}
+
 .photo {
   width: 80px;
   max-height: 80px;
@@ -175,5 +198,13 @@ button.secondary {
   .qr {
     width: 100px;
     height: 100px;
+  }
+
+  .bin-header {
+    flex-direction: column;
+  }
+
+  .label-preview {
+    align-self: center;
   }
 }

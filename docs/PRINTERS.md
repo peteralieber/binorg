@@ -16,6 +16,12 @@ The address is optional when exactly one B1/B21-family printer is advertising. W
 
 The Niimbot protocol is frame-based rather than plain ESC/POS. Binorg sends the image as Niimbot row packets and waits for command acknowledgements.
 
+Bin pages and browser-print pages show the label image at the physical width used by
+the configured transport. The preview therefore follows `BINORG_PRINTER_TYPE`. The
+current BLE, CUPS, and ZPL adapters do not expose the label stock loaded in a
+printer; configure the printer or CUPS queue with media matching the documented
+profile before printing.
+
 ## iDPRT SP310
 
 - Transport: CUPS USB/Windows/Mac queue

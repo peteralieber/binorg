@@ -1,29 +1,52 @@
 @page {
-  margin: 10mm;
+  margin: 8mm;
 }
 
 body {
-  font-family: sans-serif;
+  font-family: system-ui, sans-serif;
+}
+
+.print-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.print-toolbar h1,
+.print-toolbar p {
+  margin: 0;
+}
+
+.print-toolbar button {
+  padding: 0.6rem 0.8rem;
+  color: white;
+  background: #176b44;
+  border: 0;
+  border-radius: 0.25rem;
+  font: inherit;
+  cursor: pointer;
 }
 
 .label {
   display: inline-block;
-  width: 70mm;
-  height: 70mm;
+  width: var(--label-width);
   text-align: center;
+  line-height: 0;
   page-break-inside: avoid;
 }
 
 .label img {
-  width: 45mm;
-  height: 45mm;
+  display: block;
+  width: 100%;
+  height: auto;
+  background: white;
+  image-rendering: pixelated;
 }
 
-.label h1 {
-  margin: 0;
-  font-size: 16pt;
-}
-
-.label p {
-  margin: 3mm 0;
+@media print {
+  .print-toolbar {
+    display: none;
+  }
 }

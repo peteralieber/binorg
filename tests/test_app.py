@@ -219,6 +219,60 @@ def test_thermal_print_button_exposes_request_status(client):
     assert b"data-print-button" in response.data
     assert b'role="status"' in response.data
     assert b"print_status.js" in response.data
+    assert b"/bins/1/label-preview.png" in response.data
+    assert b"Niimbot preview" in response.data
+    assert b"48 mm wide" in response.data
+
+
+def test_label_preview_matches_configured_printer(client, app):
+    create_bin(client)
+    response = client.get("/bins/1/label-preview.png")
+    assert response.status_code == 200
+    with Image.open(io.BytesIO(response.data)) as preview:
+        assert preview.size[0] == 384
+        assert preview.size[1] > 180
+
+    app.config["PRINTER_TYPE"] = "zpl"
+    response = client.get("/bins/1/label-preview.png")
+    with Image.open(io.BytesIO(response.data)) as preview:
+        assert preview.size == (406, 600)
+    print_response = client.get("/bins/1/print")
+    assert b"ZPL" in print_response.data
+    assert b"50.8 mm wide" in print_response.data
+    assert b"Print labels" in print_response.data
+    assert b"/bins/1/label-preview.png" in print_response.data
+
+
+def test_zpl_print_sends_preview_raster(client, app, monkeypatch):
+    create_bin(client)
+    sent = []
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def sendall(self, data):
+            sent.append(data)
+
+    monkeypatch.setattr(
+        printer.socket,
+        "create_connection",
+        lambda endpoint, timeout: Connection(),
+    )
+    app.config.update(PRINTER_TYPE="zpl", PRINTER_ZPL_HOST="printer.local")
+
+    response = client.post("/bins/1/print_combined")
+
+    assert response.data == b"Label sent to printer."
+    assert len(sent) == 1
+    zpl = sent[0]
+    assert b"^PW406^LL600" in zpl
+    assert b"^GFA,30600,30600,51," in zpl
+    assert zpl.startswith(b"^XA")
+    assert zpl.endswith(b"^XZ")
 
 
 def test_add_item_flow_selects_existing_or_new_bin(client):
@@ -292,3 +346,4 @@ def test_quantity_controls_and_printer_settings(client):
     response = client.get("/settings/printer")
     assert b"Printer settings" in response.data
     assert b"nimot" in response.data
+    assert b"do not report" in response.data

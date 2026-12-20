@@ -20,6 +20,14 @@
       </dd>
     {% endif %}
   </dl>
+  {% if label_profile %}
+    <h3>Print preview</h3>
+    <p>
+      Label previews use the configured {{ label_profile.name }} profile:
+      {{ label_profile.description }}. The current printer adapters do not report
+      which label stock is loaded.
+    </p>
+  {% endif %}
   <p>Printer settings are configured with BINORG environment variables on the home-server process.</p>
   <p><a href="{{ url_for('index') }}">Back to inventory</a></p>
 </section>

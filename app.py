@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import os
 import secrets
 import sqlite3
@@ -19,12 +20,19 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_file,
     session,
     url_for,
 )
 from werkzeug.utils import secure_filename
 
-from printer import print_bin_label, print_via_cups, print_via_zpl_network
+from printer import (
+    LABEL_PROFILES,
+    generate_label_preview,
+    print_bin_label,
+    print_via_cups,
+    print_via_zpl_network,
+)
 
 
 def create_app(test_config: dict | None = None) -> Flask:
@@ -166,6 +174,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             "fragments/bin.html",
             bin=bin_data,
             items=query_db("SELECT * FROM items WHERE bin_id = ? ORDER BY name", (bin_id,)),
+            label_profile=configured_label_profile(),
         )
 
     @app.route("/bins/<int:bin_id>/items", methods=("POST",))
@@ -294,11 +303,41 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.route("/bins/<int:bin_id>/print")
     def print_bin_labels(bin_id: int):
-        return render_template("print_labels.html", bins=[get_bin(bin_id)])
+        return render_template(
+            "print_labels.html",
+            bins=[get_bin(bin_id)],
+            label_profile=configured_label_profile(),
+        )
 
     @app.route("/bins/print_all")
     def print_all_labels():
-        return render_template("print_labels.html", bins=query_db("SELECT * FROM bins ORDER BY name"))
+        return render_template(
+            "print_labels.html",
+            bins=query_db("SELECT * FROM bins ORDER BY name"),
+            label_profile=configured_label_profile(),
+        )
+
+    @app.route("/bins/<int:bin_id>/label-preview.png")
+    def label_preview(bin_id: int):
+        bin_data = get_bin(bin_id)
+        printer_type = current_app.config["PRINTER_TYPE"].lower()
+        try:
+            image = generate_label_preview(
+                printer_type,
+                Path(current_app.static_folder) / bin_data["qr_code_path"],
+                bin_data["name"],
+                bin_data["description"],
+            )
+        except ValueError as error:
+            return str(error), 400
+        output = io.BytesIO()
+        image.save(output, format="PNG")
+        output.seek(0)
+        return send_file(
+            output,
+            mimetype="image/png",
+            download_name=f"bin-{bin_id}-label-preview.png",
+        )
 
     @app.route("/settings/printer")
     def printer_settings():
@@ -311,6 +350,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             cups_queue=current_app.config["PRINTER_CUPS_QUEUE"],
             zpl_host=current_app.config["PRINTER_ZPL_HOST"],
             zpl_port=current_app.config["PRINTER_ZPL_PORT"],
+            label_profile=configured_label_profile(),
         )
 
     @app.route("/bins/<int:bin_id>/print_combined", methods=("POST",))
@@ -346,7 +386,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 print_via_zpl_network(
                     host,
                     current_app.config["PRINTER_ZPL_PORT"],
-                    url_for("scan_redirect", bin_id=bin_id, _external=True),
+                    qr_path,
                     bin_data["name"],
                     bin_data["description"],
                 )
@@ -464,6 +504,10 @@ def configured_printer_address() -> str:
         return address
     parts = address.split(":")
     return ":".join(parts[:2] + ["**"] * max(0, len(parts) - 2))
+
+
+def configured_label_profile():
+    return LABEL_PROFILES.get(current_app.config["PRINTER_TYPE"].lower())
 
 
 def delete_photo(photo_path: str | None) -> None:

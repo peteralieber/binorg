@@ -3,12 +3,19 @@
     <h2>{{ bin.name }}</h2>
     <p>{{ bin.description }}</p>
   </div>
-  {% if bin.qr_code_path %}
-    <img
-      class="qr"
-      src="{{ url_for('static', filename=bin.qr_code_path) }}"
-      alt="QR code for {{ bin.name }}"
+  {% if bin.qr_code_path and label_profile %}
+    <figure
+      class="label-preview"
+      style="--label-width: {{ label_profile.width_mm }}mm"
     >
+      <img
+        src="{{ url_for('label_preview', bin_id=bin.id) }}"
+        alt="Print preview for {{ bin.name }}"
+      >
+      <figcaption>
+        {{ label_profile.name }} preview · {{ label_profile.width_mm }} mm wide
+      </figcaption>
+    </figure>
   {% endif %}
 </section>
 
