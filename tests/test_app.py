@@ -1,9 +1,11 @@
 import io
+import os
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
+import printer
 from app import create_app, get_db
 
 
@@ -98,10 +100,125 @@ def test_photo_upload_and_validation(client, app):
     assert response.status_code == 400
 
 
-def test_not_found_and_unconfigured_printer(client):
+def test_not_found_and_missing_printer(client, monkeypatch):
     assert client.get("/bins/99").status_code == 404
     create_bin(client)
-    assert client.post("/bins/1/print_combined").status_code == 503
+
+    async def discover(_address):
+        raise RuntimeError("No Niimbot printer was advertising.")
+
+    monkeypatch.setattr(printer, "discover_niimbot", discover)
+    response = client.post("/bins/1/print_combined")
+    assert response.status_code == 502
+    assert b"No Niimbot printer was advertising" in response.data
+
+
+def test_niimbot_print_uses_production_ble_path(client, app, monkeypatch):
+    create_bin(client)
+
+    class Characteristic:
+        uuid = printer.NIIMBOT_CHARACTERISTIC_UUID
+        properties = ["write-without-response", "notify"]
+
+    class Services:
+        def get_characteristic(self, uuid):
+            if uuid.lower() == Characteristic.uuid:
+                return Characteristic()
+            return None
+
+        def __iter__(self):
+            return iter(())
+
+    class Device:
+        name = "B1 Pro-test"
+        address = "12:34:56:78:9A:BC"
+
+    writes = []
+    response_types = {
+        0x21: 0x31,
+        0x23: 0x33,
+        0x01: 0x02,
+        0x03: 0x04,
+        0x13: 0x14,
+        0xE3: 0xE4,
+        0xF3: 0xF4,
+    }
+
+    class Client:
+        def __init__(self, device, timeout):
+            assert device is Device
+            self.services = Services()
+            self._notification_handler = None
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def start_notify(self, characteristic, handler):
+            assert characteristic == Characteristic.uuid
+            self._notification_handler = handler
+
+        async def write_gatt_char(self, characteristic, data, response):
+            assert characteristic == Characteristic.uuid
+            assert response is False
+            writes.append(bytes(data))
+            command = data[3] if data[:1] == b"\x03" else data[2]
+            if command in response_types:
+                self._notification_handler(
+                    characteristic, printer.build_packet(response_types[command], b"\x01")
+                )
+
+    async def discover(address):
+        assert address == "12:34:56:78:9A:BC"
+        return Device
+
+    monkeypatch.setattr(printer, "discover_niimbot", discover)
+    monkeypatch.setattr(printer, "BleakClient", Client)
+    app.config.update(
+        PRINTER_ADDRESS=Device.address,
+        PRINTER_CHARACTERISTIC=Characteristic.uuid,
+    )
+
+    response = client.post("/bins/1/print_combined")
+
+    assert response.status_code == 200
+    assert response.data == b"Label sent to printer."
+    assert any(packet[3] == 0xC1 for packet in writes if packet[:1] == b"\x03")
+    assert (
+        sum(packet[2] == 0x85 for packet in writes if packet[:2] == b"\x55\x55")
+        > 100
+    )
+    assert any(packet[2] == 0xF3 for packet in writes if packet[:2] == b"\x55\x55")
+
+
+@pytest.mark.skipif(
+    not os.environ.get("BINORG_LIVE_PRINTER_TEST"),
+    reason="BINORG_LIVE_PRINTER_TEST is not enabled",
+)
+def test_live_niimbot_print_uses_production_path(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE": tmp_path / "inventory.sqlite",
+            "UPLOAD_FOLDER": tmp_path / "photos",
+            "QR_FOLDER": tmp_path / "qr",
+            "PRINTER_ADDRESS": os.environ.get("BINORG_LIVE_PRINTER_ADDRESS", ""),
+        }
+    )
+    client = app.test_client()
+    assert create_bin(client, "Binorg live printer test").status_code == 302
+    response = client.post("/bins/1/print_combined")
+    assert response.status_code == 200, response.data.decode()
+
+
+def test_thermal_print_button_exposes_request_status(client):
+    create_bin(client)
+    response = client.get("/bins/1")
+    assert b"data-print-button" in response.data
+    assert b'role="status"' in response.data
+    assert b"print_status.js" in response.data
 
 
 def test_add_item_flow_selects_existing_or_new_bin(client):

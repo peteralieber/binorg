@@ -1,12 +1,20 @@
-"""Nimot-compatible ESC/POS raster label generation and BLE transport."""
+"""Niimbot-compatible raster label generation and printer transports."""
 
+import asyncio
+import logging
 import socket
 import subprocess
 import tempfile
 from pathlib import Path
 
-from bleak import BleakClient
+from bleak import BleakClient, BleakScanner
+from bleak.backends.device import BLEDevice
 from PIL import Image, ImageDraw, ImageFont
+
+logger = logging.getLogger(__name__)
+
+NIIMBOT_SERVICE_UUID = "e7810a71-73ae-499d-8c15-faa9aef0c3f2"
+NIIMBOT_CHARACTERISTIC_UUID = "bef8d6c9-9c21-4c9e-b632-bd58c1009f9f"
 
 
 def generate_label_image(qr_path: Path, name: str, description: str) -> Image.Image:
@@ -43,17 +51,165 @@ def convert_image_to_raster(image: Image.Image) -> bytes:
     return bytes(raster)
 
 
+def build_packet(command: int, payload: bytes = b"") -> bytes:
+    checksum = command ^ len(payload)
+    for value in payload:
+        checksum ^= value
+    return bytes((0x55, 0x55, command, len(payload))) + payload + bytes(
+        (checksum, 0xAA, 0xAA)
+    )
+
+
+def _same_niimbot_device(configured: str, candidate: str) -> bool:
+    configured_parts = configured.upper().split(":")
+    candidate_parts = candidate.upper().split(":")
+    return (
+        len(configured_parts) == len(candidate_parts) == 6
+        and configured_parts[:3] == candidate_parts[:3]
+        and configured_parts[4:] == candidate_parts[4:]
+    )
+
+
+async def discover_niimbot(address: str) -> BLEDevice:
+    devices = await BleakScanner.discover(timeout=12)
+    for device in devices:
+        if device.address.upper() == address.upper():
+            return device
+    for device in devices:
+        if address and _same_niimbot_device(address, device.address):
+            return device
+    named = [
+        device
+        for device in devices
+        if device.name
+        and (
+            device.name.upper().startswith("NIIMBOT")
+            or device.name.upper().startswith("B1")
+            or device.name.upper().startswith("B21")
+        )
+    ]
+    if len(named) == 1:
+        return named[0]
+    if len(named) > 1:
+        matches = ", ".join(device.name or device.address for device in named)
+        raise RuntimeError(f"Multiple Niimbot printers found: {matches}. Configure the address.")
+    if address:
+        raise RuntimeError(
+            f"Niimbot printer {address} was not advertising. Turn it on and keep it nearby."
+        )
+    raise RuntimeError(
+        "No Niimbot printer was advertising. Turn it on and keep it nearby."
+    )
+
+
+def select_write_characteristic(client: BleakClient, configured: str) -> str:
+    configured_characteristic = client.services.get_characteristic(configured)
+    if configured_characteristic and "write" in configured_characteristic.properties:
+        return configured_characteristic.uuid
+    preferred_characteristic = client.services.get_characteristic(NIIMBOT_CHARACTERISTIC_UUID)
+    if preferred_characteristic:
+        return preferred_characteristic.uuid
+    for service in client.services:
+        for characteristic in service.characteristics:
+            if (
+                "write" in characteristic.properties
+                or "write-without-response" in characteristic.properties
+            ):
+                if "notify" in characteristic.properties:
+                    return characteristic.uuid
+    raise RuntimeError("The Niimbot write characteristic was not found.")
+
+
+async def _wait_for_packet(
+    responses: asyncio.Queue[bytes], expected_type: int, timeout: float = 8
+) -> bytes:
+    buffer = bytearray()
+    deadline = asyncio.get_running_loop().time() + timeout
+    while True:
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            raise TimeoutError(f"Niimbot did not acknowledge command 0x{expected_type - 1:02X}.")
+        buffer.extend(await asyncio.wait_for(responses.get(), timeout=remaining))
+        while len(buffer) >= 7:
+            if buffer[:2] != b"\x55\x55":
+                del buffer[0]
+                continue
+            packet_length = buffer[3] + 7
+            if len(buffer) < packet_length:
+                break
+            packet = bytes(buffer[:packet_length])
+            del buffer[:packet_length]
+            if packet[2] == expected_type:
+                return packet
+
+
+async def _command(
+    client: BleakClient,
+    characteristic: str,
+    responses: asyncio.Queue[bytes],
+    command: int,
+    payload: bytes = b"",
+    response: int | None = None,
+) -> None:
+    await client.write_gatt_char(characteristic, build_packet(command, payload), response=False)
+    if response is not None:
+        await _wait_for_packet(responses, response)
+
+
 async def print_bin_label(
     address: str, characteristic: str, qr_path: Path, name: str, description: str
 ) -> None:
     image = generate_label_image(qr_path, name, description)
     raster = convert_image_to_raster(image)
     width, height = image.size
-    header = bytes(
-        (0x1B, 0x40, 0x1D, 0x76, 0x30, 0x00, width // 8, 0x00, height & 0xFF, height >> 8)
-    )
-    async with BleakClient(address) as client:
-        await client.write_gatt_char(characteristic, header + raster)
+    if width > 384:
+        raise ValueError("Niimbot labels cannot be wider than 384 pixels.")
+
+    logger.info("Discovering Niimbot printer")
+    device = await discover_niimbot(address)
+    logger.info("Connecting to Niimbot printer %s (%s)", device.name or "unknown", device.address)
+    async with BleakClient(device, timeout=15) as client:
+        write_characteristic = select_write_characteristic(client, characteristic)
+        logger.info("Using Niimbot characteristic %s", write_characteristic)
+        responses: asyncio.Queue[bytes] = asyncio.Queue()
+
+        await client.start_notify(
+            write_characteristic, lambda _sender, data: responses.put_nowait(data)
+        )
+        connect_packet = b"\x03" + build_packet(0xC1, b"\x01")
+        await client.write_gatt_char(write_characteristic, connect_packet, response=False)
+        await asyncio.sleep(0.2)
+
+        logger.info("Initializing Niimbot print job")
+        await _command(client, write_characteristic, responses, 0x21, b"\x03", 0x31)
+        await _command(client, write_characteristic, responses, 0x23, b"\x01", 0x33)
+        await _command(client, write_characteristic, responses, 0x01, b"\x01", 0x02)
+        await _command(client, write_characteristic, responses, 0x03, b"\x01", 0x04)
+        dimensions = (
+            height.to_bytes(2, "big")
+            + width.to_bytes(2, "big")
+            + b"\x00\x01"
+            + bytes(7)
+        )
+        await _command(client, write_characteristic, responses, 0x13, dimensions, 0x14)
+
+        row_size = width // 8
+        logger.info("Sending %s image rows to Niimbot printer", height)
+        for row in range(height):
+            offset = row * row_size
+            payload = (
+                row.to_bytes(2, "big")
+                + b"\x00\x00\x00\x01"
+                + raster[offset : offset + row_size]
+            )
+            await client.write_gatt_char(
+                write_characteristic, build_packet(0x85, payload), response=False
+            )
+            await asyncio.sleep(0.005)
+
+        await _command(client, write_characteristic, responses, 0xE3, b"\x01", 0xE4)
+        await _command(client, write_characteristic, responses, 0xF3, b"\x01", 0xF4)
+        logger.info("Niimbot print job completed")
 
 
 def print_via_cups(qr_path: Path, name: str, description: str, queue: str) -> None:

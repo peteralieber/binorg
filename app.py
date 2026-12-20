@@ -43,7 +43,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         PRINTER_ZPL_HOST=os.environ.get("BINORG_PRINTER_ZPL_HOST"),
         PRINTER_ZPL_PORT=int(os.environ.get("BINORG_PRINTER_ZPL_PORT", "9100")),
         PRINTER_CHARACTERISTIC=os.environ.get(
-            "BINORG_PRINTER_CHARACTERISTIC", "0000ffe1-0000-1000-8000-00805f9b34fb"
+            "BINORG_PRINTER_CHARACTERISTIC",
+            "bef8d6c9-9c21-4c9e-b632-bd58c1009f9f",
         ),
     )
     if test_config:
@@ -319,12 +320,9 @@ def create_app(test_config: dict | None = None) -> Flask:
         try:
             qr_path = Path(current_app.static_folder) / bin_data["qr_code_path"]
             if printer_type == "nimot":
-                address = current_app.config["PRINTER_ADDRESS"]
-                if not address:
-                    return "Set BINORG_PRINTER_ADDRESS before printing.", 503
                 asyncio.run(
                     print_bin_label(
-                        address,
+                        current_app.config["PRINTER_ADDRESS"] or "",
                         current_app.config["PRINTER_CHARACTERISTIC"],
                         qr_path,
                         bin_data["name"],
@@ -354,9 +352,9 @@ def create_app(test_config: dict | None = None) -> Flask:
                 )
             else:
                 return f"Unknown printer type: {printer_type}.", 400
-        except Exception:
+        except Exception as error:
             current_app.logger.exception("Thermal printer request failed")
-            return "Unable to print the label. Check the printer connection.", 502
+            return f"Unable to print the label: {error}", 502
         return "Label sent to printer."
 
     return app

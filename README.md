@@ -37,7 +37,7 @@ Camera scanning and browser voice dictation require a secure context. Use HTTPS 
 
 ## Thermal printer setup
 
-To print labels, the app needs the Nimot B1 Pro's Bluetooth address.
+The app automatically discovers a single nearby B1/B21-family printer. Set its paired Bluetooth address to disambiguate multiple printers or to help match the printer when Windows reports a different BLE advertisement address.
 
 ### Linux
 
@@ -78,7 +78,7 @@ uv run flask --app app run
 
 The address must be in the `AA:BB:CC:DD:EE:FF` hex format. Use the value printed by the script for the printer, not the raw Windows `InstanceId`.
 
-`BINORG_PRINTER_CHARACTERISTIC` can override the default writable GATT characteristic. The app sends an ESC/POS raster image; confirm your printer supports that protocol and characteristic.
+`BINORG_PRINTER_CHARACTERISTIC` can override the automatically selected writable GATT characteristic. Binorg uses the Niimbot frame protocol and validates acknowledgements during printing.
 
 ### CUPS printers
 

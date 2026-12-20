@@ -9,10 +9,12 @@
 ```sh
 export BINORG_PRINTER_TYPE=nimot
 export BINORG_PRINTER_ADDRESS='AA:BB:CC:DD:EE:FF'
-export BINORG_PRINTER_CHARACTERISTIC='0000ffe1-0000-1000-8000-00805f9b34fb'
+export BINORG_PRINTER_CHARACTERISTIC='bef8d6c9-9c21-4c9e-b632-bd58c1009f9f'
 ```
 
-The Niimbot/B1 protocol is frame-based rather than plain ESC/POS. Real-hardware verification is required for each B1-family model because characteristics and packet framing can differ.
+The address is optional when exactly one B1/B21-family printer is advertising. Windows may expose a different paired and BLE address; Binorg scans and matches the model name plus address prefix when the addresses differ. The characteristic is detected from the GATT services and normally does not need an override.
+
+The Niimbot protocol is frame-based rather than plain ESC/POS. Binorg sends the image as Niimbot row packets and waits for command acknowledgements.
 
 ## iDPRT SP310
 
