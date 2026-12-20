@@ -79,8 +79,9 @@ uv run flask --app app run
 The address must be in the `AA:BB:CC:DD:EE:FF` hex format. Use the value printed by the script for the printer, not the raw Windows `InstanceId`.
 
 `BINORG_PRINTER_CHARACTERISTIC` can override the automatically selected writable GATT characteristic. Binorg uses the Niimbot frame protocol and validates acknowledgements during printing.
-Set the optional `BINORG_LABEL_FONT_SIZE` (10–42 px) to provide the initial label
-text size; the value selected on the Printer settings page is persisted locally.
+Set the optional `BINORG_LABEL_FONT_SIZE` (10–100 px), `BINORG_LABEL_BOLD`, and
+`BINORG_LABEL_QR_SIZE` to provide initial label styling; values selected on the
+Printer settings page are persisted locally.
 
 ### CUPS printers
 

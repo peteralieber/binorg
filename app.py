@@ -28,9 +28,11 @@ from werkzeug.utils import secure_filename
 
 from printer import (
     DEFAULT_LABEL_FONT_SIZE,
+    DEFAULT_LABEL_QR_SIZE,
     LABEL_PROFILES,
     MAX_LABEL_FONT_SIZE,
     MIN_LABEL_FONT_SIZE,
+    MIN_LABEL_QR_SIZE,
     generate_label_preview,
     print_bin_label,
     print_via_cups,
@@ -56,6 +58,11 @@ def create_app(test_config: dict | None = None) -> Flask:
         LABEL_FONT_SIZE=int(
             os.environ.get("BINORG_LABEL_FONT_SIZE", str(DEFAULT_LABEL_FONT_SIZE))
         ),
+        LABEL_QR_SIZE=int(
+            os.environ.get("BINORG_LABEL_QR_SIZE", str(DEFAULT_LABEL_QR_SIZE))
+        ),
+        LABEL_BOLD=os.environ.get("BINORG_LABEL_BOLD", "").lower()
+        in {"1", "true", "yes"},
         PRINTER_CHARACTERISTIC=os.environ.get(
             "BINORG_PRINTER_CHARACTERISTIC",
             "bef8d6c9-9c21-4c9e-b632-bd58c1009f9f",
@@ -328,6 +335,10 @@ def create_app(test_config: dict | None = None) -> Flask:
         bin_data = get_bin(bin_id)
         printer_type = current_app.config["PRINTER_TYPE"].lower()
         font_size = request.args.get("font_size", type=int) or configured_label_font_size()
+        bold = request.args.get("bold", type=int)
+        if bold is None:
+            bold = configured_label_bold()
+        qr_size = request.args.get("qr_size", type=int) or configured_label_qr_size()
         try:
             image = generate_label_preview(
                 printer_type,
@@ -335,6 +346,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                 bin_data["name"],
                 bin_data["description"],
                 clamp_label_font_size(font_size),
+                bool(bold),
+                clamp_label_qr_size(qr_size),
             )
         except ValueError as error:
             return str(error), 400
@@ -362,14 +375,34 @@ def create_app(test_config: dict | None = None) -> Flask:
                     ),
                     400,
                 )
+            qr_size = request.form.get("qr_size", type=int)
+            max_qr_size = configured_label_profile().max_qr_size
+            if qr_size is None or not MIN_LABEL_QR_SIZE <= qr_size <= max_qr_size:
+                return (
+                    printer_settings_view(
+                        error=(
+                            f"Choose a QR size from {MIN_LABEL_QR_SIZE} to "
+                            f"{max_qr_size} px."
+                        )
+                    ),
+                    400,
+                )
             db = get_db()
-            db.execute(
-                """INSERT INTO app_settings (key, value) VALUES ('label_font_size', ?)
+            db.executemany(
+                """INSERT INTO app_settings (key, value) VALUES (?, ?)
                    ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
-                (str(font_size),),
+                (
+                    ("label_font_size", str(font_size)),
+                    ("label_bold", "1" if request.form.get("bold") else "0"),
+                    ("label_qr_size", str(qr_size)),
+                ),
             )
             db.commit()
-            message = f"Label font size saved at {font_size} px."
+            message = (
+                f"Label settings saved: {font_size} px text, "
+                f"{'bold' if request.form.get('bold') else 'regular'}, "
+                f"{qr_size} px QR code."
+            )
 
         return printer_settings_view(message=message)
 
@@ -387,6 +420,10 @@ def create_app(test_config: dict | None = None) -> Flask:
             label_font_size=configured_label_font_size(),
             min_label_font_size=MIN_LABEL_FONT_SIZE,
             max_label_font_size=MAX_LABEL_FONT_SIZE,
+            label_bold=configured_label_bold(),
+            label_qr_size=configured_label_qr_size(),
+            min_label_qr_size=MIN_LABEL_QR_SIZE,
+            max_label_qr_size=configured_label_profile().max_qr_size,
             preview_bin=get_db().execute(
                 "SELECT id, name FROM bins WHERE qr_code_path IS NOT NULL ORDER BY id LIMIT 1"
             ).fetchone(),
@@ -408,6 +445,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                         bin_data["name"],
                         bin_data["description"],
                         configured_label_font_size(),
+                        configured_label_bold(),
+                        configured_label_qr_size(),
                     )
                 )
                 if not confirmed:
@@ -425,6 +464,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                     bin_data["description"],
                     queue,
                     configured_label_font_size(),
+                    configured_label_bold(),
+                    configured_label_qr_size(),
                 )
                 return "Label submitted to CUPS."
             elif printer_type == "zpl":
@@ -438,6 +479,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                     bin_data["name"],
                     bin_data["description"],
                     configured_label_font_size(),
+                    configured_label_bold(),
+                    configured_label_qr_size(),
                 )
                 return "Label data sent to the ZPL printer."
             else:
@@ -578,6 +621,34 @@ def configured_label_font_size() -> int:
 
 def clamp_label_font_size(font_size: int) -> int:
     return max(MIN_LABEL_FONT_SIZE, min(font_size, MAX_LABEL_FONT_SIZE))
+
+
+def configured_label_bold() -> bool:
+    setting = get_db().execute(
+        "SELECT value FROM app_settings WHERE key = 'label_bold'"
+    ).fetchone()
+    if setting:
+        return setting["value"] == "1"
+    return current_app.config["LABEL_BOLD"]
+
+
+def configured_label_qr_size() -> int:
+    setting = get_db().execute(
+        "SELECT value FROM app_settings WHERE key = 'label_qr_size'"
+    ).fetchone()
+    if setting:
+        try:
+            return clamp_label_qr_size(int(setting["value"]))
+        except ValueError:
+            current_app.logger.warning("Ignoring invalid stored label QR size.")
+    return clamp_label_qr_size(current_app.config["LABEL_QR_SIZE"])
+
+
+def clamp_label_qr_size(qr_size: int) -> int:
+    return max(
+        MIN_LABEL_QR_SIZE,
+        min(qr_size, configured_label_profile().max_qr_size),
+    )
 
 
 def delete_photo(photo_path: str | None) -> None:

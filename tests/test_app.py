@@ -244,34 +244,60 @@ def test_label_preview_matches_configured_printer(client, app):
     assert b"/bins/1/label-preview.png" in print_response.data
 
 
-def test_label_font_size_is_saved_and_used_for_preview_and_print(client, app, monkeypatch):
+def test_label_style_is_saved_and_used_for_preview_and_print(client, app, monkeypatch):
     create_bin(client, "A longer bin name")
-    small = client.get("/bins/1/label-preview.png?font_size=12")
-    large = client.get("/bins/1/label-preview.png?font_size=36")
+    small = client.get("/bins/1/label-preview.png?font_size=12&bold=0&qr_size=180")
+    large = client.get("/bins/1/label-preview.png?font_size=100&bold=1&qr_size=384")
     with Image.open(io.BytesIO(small.data)) as small_preview:
         with Image.open(io.BytesIO(large.data)) as large_preview:
             assert large_preview.size[1] > small_preview.size[1]
+            assert large_preview.size[0] == 384
 
-    invalid = client.post("/settings/printer", data={"font_size": "100"})
+    invalid = client.post("/settings/printer", data={"font_size": "101", "qr_size": "180"})
     assert invalid.status_code == 400
-    saved = client.post("/settings/printer", data={"font_size": "36"})
+    invalid_qr = client.post(
+        "/settings/printer", data={"font_size": "36", "qr_size": "400"}
+    )
+    assert invalid_qr.status_code == 400
+    saved = client.post(
+        "/settings/printer",
+        data={"font_size": "72", "bold": "1", "qr_size": "320"},
+    )
     assert saved.status_code == 200
-    assert b"saved at 36 px" in saved.data
+    assert b"72 px text, bold, 320 px QR code" in saved.data
     with app.app_context():
-        row = get_db().execute(
-            "SELECT value FROM app_settings WHERE key = 'label_font_size'"
-        ).fetchone()
-        assert row["value"] == "36"
+        rows = dict(
+            get_db()
+            .execute(
+                """SELECT key, value FROM app_settings
+                   WHERE key IN ('label_font_size', 'label_bold', 'label_qr_size')"""
+            )
+            .fetchall()
+        )
+        assert rows == {
+            "label_font_size": "72",
+            "label_bold": "1",
+            "label_qr_size": "320",
+        }
 
     captured = {}
 
-    async def print_label(_address, _characteristic, _qr_path, _name, _description, font_size):
-        captured["font_size"] = font_size
+    async def print_label(
+        _address,
+        _characteristic,
+        _qr_path,
+        _name,
+        _description,
+        font_size,
+        bold,
+        qr_size,
+    ):
+        captured.update(font_size=font_size, bold=bold, qr_size=qr_size)
         return True
 
     monkeypatch.setattr("app.print_bin_label", print_label)
     assert client.post("/bins/1/print_combined").status_code == 200
-    assert captured["font_size"] == 36
+    assert captured == {"font_size": 72, "bold": True, "qr_size": 320}
 
 
 def test_unconfirmed_niimbot_completion_is_not_reported_as_failure(client, monkeypatch):
@@ -392,4 +418,8 @@ def test_quantity_controls_and_printer_settings(client):
     assert b"nimot" in response.data
     assert b"do not report" in response.data
     assert b'name="font_size"' in response.data
+    assert b'name="bold"' in response.data
+    assert b'name="qr_size"' in response.data
+    assert b'max="100"' in response.data
+    assert b'max="384"' in response.data
     assert b'id="settings-label-preview"' in response.data

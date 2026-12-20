@@ -37,11 +37,35 @@
           min="{{ min_label_font_size }}"
           max="{{ max_label_font_size }}"
           value="{{ label_font_size }}"
-          oninput="this.nextElementSibling.value = this.value; const preview = document.getElementById('settings-label-preview'); if (preview) preview.src = '{{ url_for('label_preview', bin_id=preview_bin.id) if preview_bin else '' }}?font_size=' + this.value"
+          oninput="document.getElementById('font-size-output').value = this.value; refreshLabelPreview()"
         >
-        <output>{{ label_font_size }}</output> px
+        <output id="font-size-output">{{ label_font_size }}</output> px
       </label>
-      <button>Save label font size</button>
+      <label>
+        <input
+          id="label-bold"
+          name="bold"
+          type="checkbox"
+          value="1"
+          {% if label_bold %}checked{% endif %}
+          onchange="refreshLabelPreview()"
+        >
+        Bold text
+      </label>
+      <label>
+        QR code size
+        <input
+          id="label-qr-size"
+          name="qr_size"
+          type="range"
+          min="{{ min_label_qr_size }}"
+          max="{{ max_label_qr_size }}"
+          value="{{ label_qr_size }}"
+          oninput="document.getElementById('qr-size-output').value = this.value; refreshLabelPreview()"
+        >
+        <output id="qr-size-output">{{ label_qr_size }}</output> px
+      </label>
+      <button>Save label settings</button>
     </form>
     {% if message %}<p role="status">{{ message }}</p>{% endif %}
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
@@ -64,6 +88,16 @@
       which label stock is loaded.
     </p>
   {% endif %}
-  <p>Printer connections are configured with BINORG environment variables. Label font size is saved in the local Binorg database.</p>
+  <p>Printer connections are configured with BINORG environment variables. Label styling is saved in the local Binorg database.</p>
   <p><a href="{{ url_for('index') }}">Back to inventory</a></p>
+  <script>
+    function refreshLabelPreview() {
+      const preview = document.getElementById("settings-label-preview");
+      if (!preview) return;
+      const fontSize = document.getElementById("label-font-size").value;
+      const bold = document.getElementById("label-bold").checked ? "1" : "0";
+      const qrSize = document.getElementById("label-qr-size").value;
+      preview.src = `{{ url_for('label_preview', bin_id=preview_bin.id) if preview_bin else '' }}?font_size=${fontSize}&bold=${bold}&qr_size=${qrSize}`;
+    }
+  </script>
 </section>
