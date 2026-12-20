@@ -73,7 +73,9 @@
             src="{{ url_for('label_preview', bin_id=preview_bin.id) }}"
             alt="Label preview at selected font size"
           >
-          <figcaption>Preview for {{ preview_bin.name }}</figcaption>
+          <figcaption>
+            Preview for {{ preview_bin.name }} · red dotted line is the label end
+          </figcaption>
         </figure>
       {% endif %}
 

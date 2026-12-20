@@ -361,7 +361,10 @@ def test_niimbot_label_stock_marks_boundary_and_blocks_print(client, app):
         assert image.size[0] == 384
         assert image.size[1] > 240
         assert any(image.getpixel((x, 239)) != (255, 255, 255) for x in range(384))
-        assert any(image.getpixel((x, 239)) == (255, 0, 0) for x in range(384))
+        assert all(
+            any(image.getpixel((x, y)) == (255, 0, 0) for x in range(384))
+            for y in range(237, 240)
+        )
 
     blocked = client.post("/bins/1/print_combined")
     assert blocked.status_code == 409
@@ -505,6 +508,7 @@ def test_quantity_controls_and_printer_settings(client):
     assert b"Printer settings" in response.data
     assert b"nimot" in response.data
     assert b"red dotted line" in response.data
+    assert b"red dotted line is the label end" in response.data
     assert b'name="font_size"' in response.data
     assert b'name="bold"' in response.data
     assert b'name="qr_size"' in response.data

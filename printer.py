@@ -223,11 +223,15 @@ def generate_label_preview(
                 label = bounded
             draw = ImageDraw.Draw(label)
             boundary_y = max_height_px - 1
-            for x in range(0, label.width, 12):
-                draw.line(
-                    (x, boundary_y, min(x + 5, label.width - 1), boundary_y),
+            for x in range(0, label.width, 16):
+                draw.rectangle(
+                    (
+                        x,
+                        boundary_y - 2,
+                        min(x + 9, label.width - 1),
+                        boundary_y,
+                    ),
                     fill="red",
-                    width=1,
                 )
         return label
     if printer_type == "zpl":
