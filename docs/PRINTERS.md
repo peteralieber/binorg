@@ -18,10 +18,11 @@ The Niimbot protocol is frame-based rather than plain ESC/POS. Binorg sends the 
 
 The **Printers** page includes known B1/B1 Pro stock sizes. Select the dimensions
 printed on the loaded roll (for example, `50 x 30 mm`). Binorg renders into the
-stock's printable width and feed length, scaling the complete QR/text composition
-when it would otherwise cross the label boundary. This prevents a long composition
-from sending rows beyond a die-cut label and causing the printer to disconnect
-without a completion acknowledgement.
+stock's printable width. A red dotted line in the preview marks the stock's feed
+boundary; Binorg blocks the thermal print when content extends beyond it. This
+prevents cropped text or a long composition from sending rows into the next
+die-cut label and causing the printer to disconnect without a completion
+acknowledgement.
 
 Bin pages and browser-print pages show the label image at the physical width used by
 the configured transport. The preview therefore follows `BINORG_PRINTER_TYPE`. The

@@ -107,9 +107,9 @@
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     <p>
       Label previews use the configured {{ label_profile.name }} profile:
-      {{ label_profile.description }}. For Niimbot, content is automatically scaled
-      to fit the selected stock's {{ label_stock.length_mm if label_stock else "" }} mm
-      feed length when necessary.
+      {{ label_profile.description }}. For Niimbot, the red dotted line marks the
+      selected stock's {{ label_stock.length_mm if label_stock else "" }} mm feed
+      boundary. Thermal printing is blocked when content extends beyond it.
     </p>
   {% endif %}
   <p>Printer connections are configured with BINORG environment variables. Label styling is saved in the local Binorg database.</p>

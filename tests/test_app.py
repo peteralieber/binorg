@@ -103,6 +103,10 @@ def test_photo_upload_and_validation(client, app):
 def test_not_found_and_missing_printer(client, monkeypatch):
     assert client.get("/bins/99").status_code == 404
     create_bin(client)
+    client.post(
+        "/settings/printer",
+        data={"label_stock": "50x30", "font_size": "10", "qr_size": "80"},
+    )
 
     async def discover(_address):
         raise RuntimeError("No Niimbot printer was advertising.")
@@ -115,6 +119,10 @@ def test_not_found_and_missing_printer(client, monkeypatch):
 
 def test_niimbot_print_uses_production_ble_path(client, app, monkeypatch):
     create_bin(client)
+    client.post(
+        "/settings/printer",
+        data={"label_stock": "50x80", "font_size": "18", "qr_size": "180"},
+    )
 
     class Characteristic:
         uuid = printer.NIIMBOT_CHARACTERISTIC_UUID
@@ -209,6 +217,10 @@ def test_live_niimbot_print_uses_production_path(tmp_path):
     )
     client = app.test_client()
     assert create_bin(client, "Binorg live printer test").status_code == 302
+    client.post(
+        "/settings/printer",
+        data={"label_stock": "50x30", "font_size": "10", "qr_size": "80"},
+    )
     response = client.post("/bins/1/print_combined")
     assert response.status_code in {200, 202}, response.data.decode()
 
@@ -330,7 +342,7 @@ def test_unconfirmed_niimbot_completion_is_not_reported_as_failure(client, monke
     assert response.data == b"Label data was sent, but the printer did not confirm completion."
 
 
-def test_niimbot_label_stock_limits_rendered_image(client, app):
+def test_niimbot_label_stock_marks_boundary_and_blocks_print(client, app):
     create_bin(client, "Oversized label")
     saved = client.post(
         "/settings/printer",
@@ -346,7 +358,14 @@ def test_niimbot_label_stock_limits_rendered_image(client, app):
 
     preview = client.get("/bins/1/label-preview.png")
     with Image.open(io.BytesIO(preview.data)) as image:
-        assert image.size == (384, 240)
+        assert image.size[0] == 384
+        assert image.size[1] > 240
+        assert any(image.getpixel((x, 239)) != (255, 255, 255) for x in range(384))
+        assert any(image.getpixel((x, 239)) == (255, 0, 0) for x in range(384))
+
+    blocked = client.post("/bins/1/print_combined")
+    assert blocked.status_code == 409
+    assert b"only 30 mm long" in blocked.data
 
     with app.app_context():
         stock = get_db().execute(
@@ -378,7 +397,8 @@ def test_niimbot_settings_reject_unknown_stock_and_use_narrow_width(client):
     )
     assert saved.status_code == 200
     with Image.open(io.BytesIO(client.get("/bins/1/label-preview.png").data)) as image:
-        assert image.size == (320, 240)
+        assert image.size == (320, 263)
+        assert any(image.getpixel((x, 239)) == (255, 0, 0) for x in range(320))
 
 
 def test_zpl_print_sends_preview_raster(client, app, monkeypatch):
@@ -484,7 +504,7 @@ def test_quantity_controls_and_printer_settings(client):
     response = client.get("/settings/printer")
     assert b"Printer settings" in response.data
     assert b"nimot" in response.data
-    assert b"automatically scaled" in response.data
+    assert b"red dotted line" in response.data
     assert b'name="font_size"' in response.data
     assert b'name="bold"' in response.data
     assert b'name="qr_size"' in response.data

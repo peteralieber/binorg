@@ -31,6 +31,7 @@ from printer import (
     DEFAULT_LABEL_QR_SIZE,
     DEFAULT_NIIMBOT_LABEL_STOCK,
     LABEL_PROFILES,
+    LabelDoesNotFitError,
     MAX_LABEL_FONT_SIZE,
     MIN_LABEL_FONT_SIZE,
     MIN_LABEL_QR_SIZE,
@@ -529,6 +530,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                 return "Label data sent to the ZPL printer."
             else:
                 return f"Unknown printer type: {printer_type}.", 400
+        except LabelDoesNotFitError as error:
+            return str(error), 409
         except Exception as error:
             current_app.logger.exception("Thermal printer request failed")
             return f"Unable to print the label: {error}", 502

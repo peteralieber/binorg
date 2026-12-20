@@ -25,6 +25,10 @@ DEFAULT_NIIMBOT_LABEL_STOCK = "50x30"
 _resolved_niimbot_addresses: dict[str, str] = {}
 
 
+class LabelDoesNotFitError(ValueError):
+    """Raised when rendered content exceeds the selected label stock."""
+
+
 @dataclass(frozen=True)
 class LabelProfile:
     printer_type: str
@@ -110,7 +114,6 @@ def generate_label_image(
     bold: bool = False,
     qr_size: int = DEFAULT_LABEL_QR_SIZE,
     width_px: int = 384,
-    max_height_px: int | None = None,
 ) -> Image.Image:
     width, padding = width_px, 16
     qr_size = max(MIN_LABEL_QR_SIZE, min(qr_size, width - padding * 2))
@@ -142,18 +145,7 @@ def generate_label_image(
         stroke_width=stroke_width,
         stroke_fill=0,
     )
-    if max_height_px is None or label.height <= max_height_px:
-        return label
-    fitted = label.resize(
-        (
-            max(1, round(label.width * max_height_px / label.height)),
-            max_height_px,
-        ),
-        resample=Image.Resampling.NEAREST,
-    )
-    bounded = Image.new("1", (width, max_height_px), 1)
-    bounded.paste(fitted, ((width - fitted.width) // 2, 0))
-    return bounded
+    return label
 
 
 def _wrap_text(text: str, font: ImageFont.ImageFont, max_width: int) -> list[str]:
@@ -214,7 +206,7 @@ def generate_label_preview(
     max_height_px: int | None = None,
 ) -> Image.Image:
     if printer_type in {"nimot", "cups"}:
-        return generate_label_image(
+        label = generate_label_image(
             qr_path,
             name,
             description,
@@ -222,8 +214,22 @@ def generate_label_preview(
             bold,
             qr_size,
             width_px,
-            max_height_px,
         )
+        if printer_type == "nimot" and max_height_px is not None:
+            label = label.convert("RGB")
+            if label.height < max_height_px:
+                bounded = Image.new("RGB", (label.width, max_height_px), "white")
+                bounded.paste(label, (0, 0))
+                label = bounded
+            draw = ImageDraw.Draw(label)
+            boundary_y = max_height_px - 1
+            for x in range(0, label.width, 12):
+                draw.line(
+                    (x, boundary_y, min(x + 5, label.width - 1), boundary_y),
+                    fill="red",
+                    width=1,
+                )
+        return label
     if printer_type == "zpl":
         return generate_zpl_label_image(
             qr_path, name, description, font_size, bold, qr_size
@@ -372,12 +378,17 @@ async def print_bin_label(
         bold,
         qr_size,
         label_stock.width_px,
-        label_stock.height_px,
     )
-    raster = convert_image_to_raster(image)
     width, height = image.size
     if width > 384:
         raise ValueError("Niimbot labels cannot be wider than 384 pixels.")
+    if height > label_stock.height_px:
+        raise LabelDoesNotFitError(
+            f"Label is {image.height / 8:.1f} mm long, but the selected "
+            f"{label_stock.name} stock is only {label_stock.length_mm:g} mm long. "
+            "Reduce the QR code or text size, or select a longer stock in Printer settings."
+        )
+    raster = convert_image_to_raster(image)
 
     cache_key = address.upper() if address else "auto"
     cached_address = _resolved_niimbot_addresses.get(cache_key)
