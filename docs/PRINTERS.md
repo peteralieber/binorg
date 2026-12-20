@@ -22,6 +22,10 @@ current BLE, CUPS, and ZPL adapters do not expose the label stock loaded in a
 printer; configure the printer or CUPS queue with media matching the documented
 profile before printing.
 
+Set the label text size in **Printers**. The saved value is shared by the bin
+preview and every configured printer transport. It can be initialized with
+`BINORG_LABEL_FONT_SIZE` and is then persisted in the local inventory database.
+
 ## iDPRT SP310
 
 - Transport: CUPS USB/Windows/Mac queue

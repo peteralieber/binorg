@@ -184,7 +184,7 @@ def test_niimbot_print_uses_production_ble_path(client, app, monkeypatch):
     response = client.post("/bins/1/print_combined")
 
     assert response.status_code == 200
-    assert response.data == b"Label sent to printer."
+    assert response.data == b"Label print completed."
     assert any(packet[3] == 0xC1 for packet in writes if packet[:1] == b"\x03")
     assert (
         sum(packet[2] == 0x85 for packet in writes if packet[:2] == b"\x55\x55")
@@ -210,7 +210,7 @@ def test_live_niimbot_print_uses_production_path(tmp_path):
     client = app.test_client()
     assert create_bin(client, "Binorg live printer test").status_code == 302
     response = client.post("/bins/1/print_combined")
-    assert response.status_code == 200, response.data.decode()
+    assert response.status_code in {200, 202}, response.data.decode()
 
 
 def test_thermal_print_button_exposes_request_status(client):
@@ -222,6 +222,7 @@ def test_thermal_print_button_exposes_request_status(client):
     assert b"/bins/1/label-preview.png" in response.data
     assert b"Niimbot preview" in response.data
     assert b"48 mm wide" in response.data
+    assert b'"timeout": 45000' in response.data
 
 
 def test_label_preview_matches_configured_printer(client, app):
@@ -241,6 +242,49 @@ def test_label_preview_matches_configured_printer(client, app):
     assert b"50.8 mm wide" in print_response.data
     assert b"Print labels" in print_response.data
     assert b"/bins/1/label-preview.png" in print_response.data
+
+
+def test_label_font_size_is_saved_and_used_for_preview_and_print(client, app, monkeypatch):
+    create_bin(client, "A longer bin name")
+    small = client.get("/bins/1/label-preview.png?font_size=12")
+    large = client.get("/bins/1/label-preview.png?font_size=36")
+    with Image.open(io.BytesIO(small.data)) as small_preview:
+        with Image.open(io.BytesIO(large.data)) as large_preview:
+            assert large_preview.size[1] > small_preview.size[1]
+
+    invalid = client.post("/settings/printer", data={"font_size": "100"})
+    assert invalid.status_code == 400
+    saved = client.post("/settings/printer", data={"font_size": "36"})
+    assert saved.status_code == 200
+    assert b"saved at 36 px" in saved.data
+    with app.app_context():
+        row = get_db().execute(
+            "SELECT value FROM app_settings WHERE key = 'label_font_size'"
+        ).fetchone()
+        assert row["value"] == "36"
+
+    captured = {}
+
+    async def print_label(_address, _characteristic, _qr_path, _name, _description, font_size):
+        captured["font_size"] = font_size
+        return True
+
+    monkeypatch.setattr("app.print_bin_label", print_label)
+    assert client.post("/bins/1/print_combined").status_code == 200
+    assert captured["font_size"] == 36
+
+
+def test_unconfirmed_niimbot_completion_is_not_reported_as_failure(client, monkeypatch):
+    create_bin(client)
+
+    async def print_label(*_args):
+        return False
+
+    monkeypatch.setattr("app.print_bin_label", print_label)
+    response = client.post("/bins/1/print_combined")
+
+    assert response.status_code == 202
+    assert response.data == b"Label data was sent, but the printer did not confirm completion."
 
 
 def test_zpl_print_sends_preview_raster(client, app, monkeypatch):
@@ -266,7 +310,7 @@ def test_zpl_print_sends_preview_raster(client, app, monkeypatch):
 
     response = client.post("/bins/1/print_combined")
 
-    assert response.data == b"Label sent to printer."
+    assert response.data == b"Label data sent to the ZPL printer."
     assert len(sent) == 1
     zpl = sent[0]
     assert b"^PW406^LL600" in zpl
@@ -347,3 +391,5 @@ def test_quantity_controls_and_printer_settings(client):
     assert b"Printer settings" in response.data
     assert b"nimot" in response.data
     assert b"do not report" in response.data
+    assert b'name="font_size"' in response.data
+    assert b'id="settings-label-preview"' in response.data

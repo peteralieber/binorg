@@ -27,7 +27,10 @@ from flask import (
 from werkzeug.utils import secure_filename
 
 from printer import (
+    DEFAULT_LABEL_FONT_SIZE,
     LABEL_PROFILES,
+    MAX_LABEL_FONT_SIZE,
+    MIN_LABEL_FONT_SIZE,
     generate_label_preview,
     print_bin_label,
     print_via_cups,
@@ -50,6 +53,9 @@ def create_app(test_config: dict | None = None) -> Flask:
         PRINTER_CUPS_QUEUE=os.environ.get("BINORG_PRINTER_CUPS_QUEUE"),
         PRINTER_ZPL_HOST=os.environ.get("BINORG_PRINTER_ZPL_HOST"),
         PRINTER_ZPL_PORT=int(os.environ.get("BINORG_PRINTER_ZPL_PORT", "9100")),
+        LABEL_FONT_SIZE=int(
+            os.environ.get("BINORG_LABEL_FONT_SIZE", str(DEFAULT_LABEL_FONT_SIZE))
+        ),
         PRINTER_CHARACTERISTIC=os.environ.get(
             "BINORG_PRINTER_CHARACTERISTIC",
             "bef8d6c9-9c21-4c9e-b632-bd58c1009f9f",
@@ -321,12 +327,14 @@ def create_app(test_config: dict | None = None) -> Flask:
     def label_preview(bin_id: int):
         bin_data = get_bin(bin_id)
         printer_type = current_app.config["PRINTER_TYPE"].lower()
+        font_size = request.args.get("font_size", type=int) or configured_label_font_size()
         try:
             image = generate_label_preview(
                 printer_type,
                 Path(current_app.static_folder) / bin_data["qr_code_path"],
                 bin_data["name"],
                 bin_data["description"],
+                clamp_label_font_size(font_size),
             )
         except ValueError as error:
             return str(error), 400
@@ -339,8 +347,33 @@ def create_app(test_config: dict | None = None) -> Flask:
             download_name=f"bin-{bin_id}-label-preview.png",
         )
 
-    @app.route("/settings/printer")
+    @app.route("/settings/printer", methods=("GET", "POST"))
     def printer_settings():
+        message = None
+        if request.method == "POST":
+            font_size = request.form.get("font_size", type=int)
+            if font_size is None or not MIN_LABEL_FONT_SIZE <= font_size <= MAX_LABEL_FONT_SIZE:
+                return (
+                    printer_settings_view(
+                        error=(
+                            f"Choose a font size from {MIN_LABEL_FONT_SIZE} to "
+                            f"{MAX_LABEL_FONT_SIZE}."
+                        )
+                    ),
+                    400,
+                )
+            db = get_db()
+            db.execute(
+                """INSERT INTO app_settings (key, value) VALUES ('label_font_size', ?)
+                   ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
+                (str(font_size),),
+            )
+            db.commit()
+            message = f"Label font size saved at {font_size} px."
+
+        return printer_settings_view(message=message)
+
+    def printer_settings_view(**context):
         printer_type = current_app.config["PRINTER_TYPE"]
         return render_view(
             "printer_settings_page.html",
@@ -351,6 +384,13 @@ def create_app(test_config: dict | None = None) -> Flask:
             zpl_host=current_app.config["PRINTER_ZPL_HOST"],
             zpl_port=current_app.config["PRINTER_ZPL_PORT"],
             label_profile=configured_label_profile(),
+            label_font_size=configured_label_font_size(),
+            min_label_font_size=MIN_LABEL_FONT_SIZE,
+            max_label_font_size=MAX_LABEL_FONT_SIZE,
+            preview_bin=get_db().execute(
+                "SELECT id, name FROM bins WHERE qr_code_path IS NOT NULL ORDER BY id LIMIT 1"
+            ).fetchone(),
+            **context,
         )
 
     @app.route("/bins/<int:bin_id>/print_combined", methods=("POST",))
@@ -360,15 +400,21 @@ def create_app(test_config: dict | None = None) -> Flask:
         try:
             qr_path = Path(current_app.static_folder) / bin_data["qr_code_path"]
             if printer_type == "nimot":
-                asyncio.run(
+                confirmed = asyncio.run(
                     print_bin_label(
                         current_app.config["PRINTER_ADDRESS"] or "",
                         current_app.config["PRINTER_CHARACTERISTIC"],
                         qr_path,
                         bin_data["name"],
                         bin_data["description"],
+                        configured_label_font_size(),
                     )
                 )
+                if not confirmed:
+                    return (
+                        "Label data was sent, but the printer did not confirm completion.",
+                        202,
+                    )
             elif printer_type == "cups":
                 queue = current_app.config["PRINTER_CUPS_QUEUE"]
                 if not queue:
@@ -378,7 +424,9 @@ def create_app(test_config: dict | None = None) -> Flask:
                     bin_data["name"],
                     bin_data["description"],
                     queue,
+                    configured_label_font_size(),
                 )
+                return "Label submitted to CUPS."
             elif printer_type == "zpl":
                 host = current_app.config["PRINTER_ZPL_HOST"]
                 if not host:
@@ -389,13 +437,15 @@ def create_app(test_config: dict | None = None) -> Flask:
                     qr_path,
                     bin_data["name"],
                     bin_data["description"],
+                    configured_label_font_size(),
                 )
+                return "Label data sent to the ZPL printer."
             else:
                 return f"Unknown printer type: {printer_type}.", 400
         except Exception as error:
             current_app.logger.exception("Thermal printer request failed")
             return f"Unable to print the label: {error}", 502
-        return "Label sent to printer."
+        return "Label print completed."
 
     return app
 
@@ -444,6 +494,10 @@ def init_db() -> None:
             embedding_status TEXT NOT NULL DEFAULT 'not_requested',
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
         );
         """
     )
@@ -508,6 +562,22 @@ def configured_printer_address() -> str:
 
 def configured_label_profile():
     return LABEL_PROFILES.get(current_app.config["PRINTER_TYPE"].lower())
+
+
+def configured_label_font_size() -> int:
+    setting = get_db().execute(
+        "SELECT value FROM app_settings WHERE key = 'label_font_size'"
+    ).fetchone()
+    if setting:
+        try:
+            return clamp_label_font_size(int(setting["value"]))
+        except ValueError:
+            current_app.logger.warning("Ignoring invalid stored label font size.")
+    return clamp_label_font_size(current_app.config["LABEL_FONT_SIZE"])
+
+
+def clamp_label_font_size(font_size: int) -> int:
+    return max(MIN_LABEL_FONT_SIZE, min(font_size, MAX_LABEL_FONT_SIZE))
 
 
 def delete_photo(photo_path: str | None) -> None:

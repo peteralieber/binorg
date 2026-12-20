@@ -164,6 +164,11 @@ button.secondary {
   font-size: 0.8rem;
 }
 
+.settings-label-preview {
+  justify-items: start;
+  margin: 0.5rem 0 1rem;
+}
+
 .photo {
   width: 80px;
   max-height: 80px;

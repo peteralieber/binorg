@@ -25,6 +25,7 @@
     data-print-button
     hx-post="{{ url_for('print_combined', bin_id=bin.id) }}"
     hx-target="#print-status"
+    hx-request='{"timeout": 45000}'
     hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
   >
     Print thermal label

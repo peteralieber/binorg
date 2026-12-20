@@ -22,12 +22,48 @@
   </dl>
   {% if label_profile %}
     <h3>Print preview</h3>
+    <form
+      class="form"
+      hx-post="{{ url_for('printer_settings') }}"
+      hx-target="#app-content"
+    >
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>
+        Label font size
+        <input
+          id="label-font-size"
+          name="font_size"
+          type="range"
+          min="{{ min_label_font_size }}"
+          max="{{ max_label_font_size }}"
+          value="{{ label_font_size }}"
+          oninput="this.nextElementSibling.value = this.value; const preview = document.getElementById('settings-label-preview'); if (preview) preview.src = '{{ url_for('label_preview', bin_id=preview_bin.id) if preview_bin else '' }}?font_size=' + this.value"
+        >
+        <output>{{ label_font_size }}</output> px
+      </label>
+      <button>Save label font size</button>
+    </form>
+    {% if message %}<p role="status">{{ message }}</p>{% endif %}
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    {% if preview_bin %}
+      <figure
+        class="label-preview settings-label-preview"
+        style="--label-width: {{ label_profile.width_mm }}mm"
+      >
+        <img
+          id="settings-label-preview"
+          src="{{ url_for('label_preview', bin_id=preview_bin.id) }}"
+          alt="Label preview at selected font size"
+        >
+        <figcaption>Preview for {{ preview_bin.name }}</figcaption>
+      </figure>
+    {% endif %}
     <p>
       Label previews use the configured {{ label_profile.name }} profile:
       {{ label_profile.description }}. The current printer adapters do not report
       which label stock is loaded.
     </p>
   {% endif %}
-  <p>Printer settings are configured with BINORG environment variables on the home-server process.</p>
+  <p>Printer connections are configured with BINORG environment variables. Label font size is saved in the local Binorg database.</p>
   <p><a href="{{ url_for('index') }}">Back to inventory</a></p>
 </section>

@@ -17,9 +17,13 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!status) return;
 
     const response = event.detail.xhr;
-    status.textContent =
-      response.status > 0
-        ? response.responseText.trim()
-        : "Unable to reach the printer service.";
+    if (response.status >= 200 && response.status < 300) {
+      status.textContent = response.responseText.trim();
+      return;
+    }
+    const detail = response.responseText.trim();
+    status.textContent = detail
+      ? `Printing did not complete: ${detail}`
+      : "Printing did not complete: unable to reach the printer service.";
   });
 });

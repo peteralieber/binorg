@@ -16,6 +16,10 @@ logger = logging.getLogger(__name__)
 
 NIIMBOT_SERVICE_UUID = "e7810a71-73ae-499d-8c15-faa9aef0c3f2"
 NIIMBOT_CHARACTERISTIC_UUID = "bef8d6c9-9c21-4c9e-b632-bd58c1009f9f"
+DEFAULT_LABEL_FONT_SIZE = 18
+MIN_LABEL_FONT_SIZE = 10
+MAX_LABEL_FONT_SIZE = 42
+_resolved_niimbot_addresses: dict[str, str] = {}
 
 
 @dataclass(frozen=True)
@@ -48,11 +52,22 @@ LABEL_PROFILES = {
 }
 
 
-def generate_label_image(qr_path: Path, name: str, description: str) -> Image.Image:
+def generate_label_image(
+    qr_path: Path,
+    name: str,
+    description: str,
+    font_size: int = DEFAULT_LABEL_FONT_SIZE,
+) -> Image.Image:
     width, padding = 384, 16
-    qr = Image.open(qr_path).convert("1").resize((180, 180))
-    font = ImageFont.load_default()
-    text = "\n".join(part for part in (name, description) if part)
+    with Image.open(qr_path) as qr_source:
+        qr = qr_source.convert("1").resize((180, 180))
+    font = ImageFont.load_default(size=font_size)
+    text = "\n".join(
+        line
+        for part in (name, description)
+        if part
+        for line in _wrap_text(part, font, width - padding * 2)
+    )
     canvas = Image.new("1", (width, 1), 1)
     text_box = ImageDraw.Draw(canvas).multiline_textbbox((0, 0), text, font=font, align="center")
     text_height = text_box[3] - text_box[1]
@@ -65,19 +80,48 @@ def generate_label_image(qr_path: Path, name: str, description: str) -> Image.Im
     return label
 
 
-def generate_zpl_label_image(qr_path: Path, name: str, description: str) -> Image.Image:
+def _wrap_text(text: str, font: ImageFont.ImageFont, max_width: int) -> list[str]:
+    words = text.split()
+    if not words:
+        return []
+    lines: list[str] = []
+    line = words[0]
+    for word in words[1:]:
+        candidate = f"{line} {word}"
+        if font.getlength(candidate) <= max_width:
+            line = candidate
+        else:
+            lines.append(line)
+            line = word
+    lines.append(line)
+    return lines
+
+
+def generate_zpl_label_image(
+    qr_path: Path,
+    name: str,
+    description: str,
+    font_size: int = DEFAULT_LABEL_FONT_SIZE,
+) -> Image.Image:
     label = Image.new("1", (406, 600), 1)
-    label.paste(generate_label_image(qr_path, name, description), (11, 16))
+    label.paste(
+        generate_label_image(qr_path, name, description, font_size),
+        (11, 16),
+    )
     return label
 
 
 def generate_label_preview(
-    printer_type: str, qr_path: Path, name: str, description: str
+    printer_type: str,
+    qr_path: Path,
+    name: str,
+    description: str,
+    font_size: int = DEFAULT_LABEL_FONT_SIZE,
 ) -> Image.Image:
     if printer_type in {"nimot", "cups"}:
-        return generate_label_image(qr_path, name, description)
+        return generate_label_image(qr_path, name, description, font_size)
     if printer_type == "zpl":
-        return generate_zpl_label_image(qr_path, name, description)
+        return generate_zpl_label_image(qr_path, name, description, font_size)
     raise ValueError(f"Unknown printer type: {printer_type}.")
 
 
@@ -117,8 +161,8 @@ def _same_niimbot_device(configured: str, candidate: str) -> bool:
     )
 
 
-async def discover_niimbot(address: str) -> BLEDevice:
-    devices = await BleakScanner.discover(timeout=12)
+async def discover_niimbot(address: str, timeout: float = 5) -> BLEDevice:
+    devices = await BleakScanner.discover(timeout=timeout)
     for device in devices:
         if device.address.upper() == address.upper():
             return device
@@ -204,18 +248,45 @@ async def _command(
 
 
 async def print_bin_label(
-    address: str, characteristic: str, qr_path: Path, name: str, description: str
-) -> None:
-    image = generate_label_image(qr_path, name, description)
+    address: str,
+    characteristic: str,
+    qr_path: Path,
+    name: str,
+    description: str,
+    font_size: int = DEFAULT_LABEL_FONT_SIZE,
+) -> bool:
+    image = generate_label_image(qr_path, name, description, font_size)
     raster = convert_image_to_raster(image)
     width, height = image.size
     if width > 384:
         raise ValueError("Niimbot labels cannot be wider than 384 pixels.")
 
-    logger.info("Discovering Niimbot printer")
-    device = await discover_niimbot(address)
-    logger.info("Connecting to Niimbot printer %s (%s)", device.name or "unknown", device.address)
-    async with BleakClient(device, timeout=15) as client:
+    cache_key = address.upper() if address else "auto"
+    cached_address = _resolved_niimbot_addresses.get(cache_key)
+    if cached_address:
+        logger.info("Using previously discovered Niimbot address %s", cached_address)
+        target: BLEDevice | str = cached_address
+    else:
+        logger.info("Discovering Niimbot printer")
+        device = await discover_niimbot(address)
+        target = device
+        _resolved_niimbot_addresses[cache_key] = device.address
+    logger.info("Connecting to Niimbot printer %s", target)
+    try:
+        return await _print_niimbot_image(target, characteristic, image, raster)
+    except Exception:
+        _resolved_niimbot_addresses.pop(cache_key, None)
+        raise
+
+
+async def _print_niimbot_image(
+    target: BLEDevice | str,
+    characteristic: str,
+    image: Image.Image,
+    raster: bytes,
+) -> bool:
+    width, height = image.size
+    async with BleakClient(target, timeout=15) as client:
         write_characteristic = select_write_characteristic(client, characteristic)
         logger.info("Using Niimbot characteristic %s", write_characteristic)
         responses: asyncio.Queue[bytes] = asyncio.Queue()
@@ -254,13 +325,27 @@ async def print_bin_label(
             )
             await asyncio.sleep(0.005)
 
-        await _command(client, write_characteristic, responses, 0xE3, b"\x01", 0xE4)
-        await _command(client, write_characteristic, responses, 0xF3, b"\x01", 0xF4)
+        try:
+            await _command(client, write_characteristic, responses, 0xE3, b"\x01", 0xE4)
+        except TimeoutError:
+            logger.warning("Niimbot did not acknowledge the end of image data")
+        try:
+            await _command(client, write_characteristic, responses, 0xF3, b"\x01", 0xF4)
+        except TimeoutError:
+            logger.warning("Niimbot did not confirm print completion after accepting the job")
+            return False
         logger.info("Niimbot print job completed")
+        return True
 
 
-def print_via_cups(qr_path: Path, name: str, description: str, queue: str) -> None:
-    image = generate_label_image(qr_path, name, description)
+def print_via_cups(
+    qr_path: Path,
+    name: str,
+    description: str,
+    queue: str,
+    font_size: int = DEFAULT_LABEL_FONT_SIZE,
+) -> None:
+    image = generate_label_image(qr_path, name, description, font_size)
     with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as temporary:
         image.save(temporary.name)
         temporary_path = temporary.name
@@ -270,6 +355,7 @@ def print_via_cups(qr_path: Path, name: str, description: str, queue: str) -> No
             check=True,
             capture_output=True,
             text=True,
+            timeout=20,
         )
     finally:
         Path(temporary_path).unlink(missing_ok=True)
@@ -281,8 +367,9 @@ def print_via_zpl_network(
     qr_path: Path,
     name: str,
     description: str,
+    font_size: int = DEFAULT_LABEL_FONT_SIZE,
 ) -> None:
-    image = generate_zpl_label_image(qr_path, name, description)
+    image = generate_zpl_label_image(qr_path, name, description, font_size)
     width, height = image.size
     row_size = (width + 7) // 8
     raster = convert_image_to_raster(image)
