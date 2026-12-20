@@ -14,7 +14,7 @@ Binorg is a small, self-hosted home-inventory app. Create labeled bins, record t
 
 ## Run locally
 
-Binorg requires Python 3.10 or later and Bluetooth support only when using thermal printing.
+Binorg requires Python 3.10 or later and is tested on Python 3.10 through 3.15. Bluetooth support is only required when using thermal printing.
 
 ```sh
 uv sync

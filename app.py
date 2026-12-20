@@ -52,9 +52,9 @@ def create_app(test_config: dict | None = None) -> Flask:
     Path(app.instance_path).mkdir(parents=True, exist_ok=True)
     Path(app.config["UPLOAD_FOLDER"]).mkdir(parents=True, exist_ok=True)
     Path(app.config["QR_FOLDER"]).mkdir(parents=True, exist_ok=True)
+    app.teardown_appcontext(close_db)
     with app.app_context():
         init_db()
-    app.teardown_appcontext(close_db)
 
     @app.context_processor
     def inject_csrf_token():
