@@ -201,8 +201,12 @@ def test_niimbot_print_uses_production_ble_path(client, app, monkeypatch):
     assert response.data == b"Label print completed."
     assert any(packet[3] == 0xC1 for packet in writes if packet[:1] == b"\x03")
     assert (
-        sum(packet[2] == 0x85 for packet in writes if packet[:2] == b"\x55\x55")
-        > 100
+        sum(
+            packet[2] in {0x84, 0x85}
+            for packet in writes
+            if packet[:2] == b"\x55\x55"
+        )
+        < 200
     )
     start_packet = next(
         packet
@@ -410,6 +414,20 @@ def test_niimbot_label_stock_marks_boundary_and_blocks_print(client, app):
             "SELECT value FROM app_settings WHERE key = 'niimbot_label_stock'"
         ).fetchone()
         assert stock["value"] == "50x30"
+
+
+def test_niimbot_row_encoder_compresses_blank_and_repeated_rows():
+        image = Image.new("1", (16, 210), 1)
+        image.paste(0, (0, 20, 8, 40))
+        image.paste(0, (0, 100, 8, 120))
+        packets = printer.encode_image_rows(image)
+
+        assert packets[:3] == [
+            (0x84, b"\x00\x00\x14"),
+            (0x85, b"\x00\x14\x00\x08\x00\x14" + b"\xff\x00"),
+            (0x84, b"\x00\x28\x3c"),
+        ]
+        assert sum(payload[-1] if command == 0x84 else payload[5] for command, payload in packets) == 210
 
 
 def test_niimbot_settings_reject_unknown_stock_and_use_narrow_width(client):

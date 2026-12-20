@@ -293,6 +293,60 @@ def pad_label_to_printhead(
     return padded
 
 
+def encode_image_rows(image: Image.Image) -> list[tuple[int, bytes]]:
+    width, height = image.size
+    row_size = (width + 7) // 8
+    raster = convert_image_to_raster(image)
+    packets: list[tuple[int, bytes]] = []
+    run_row: bytes | None = None
+    run_start = 0
+    run_length = 0
+
+    for row in range(height):
+        row_data = raster[row * row_size : (row + 1) * row_size]
+        if row_data == run_row and run_length < 200:
+            run_length += 1
+            continue
+        if run_row is not None:
+            packets.extend(
+                _encode_row_run(run_start, run_row, run_length, row_size)
+            )
+        run_row = row_data
+        run_start = row
+        run_length = 1
+
+    if run_row is not None:
+        packets.extend(_encode_row_run(run_start, run_row, run_length, row_size))
+    return packets
+
+
+def _encode_row_run(
+    row: int, row_data: bytes, repeat: int, row_size: int
+) -> list[tuple[int, bytes]]:
+    packets: list[tuple[int, bytes]] = []
+    position = row
+    while repeat > 0:
+        chunk_repeat = min(repeat, 200)
+        row_data = row_data[:row_size]
+        if not any(row_data):
+            packets.append((0x84, position.to_bytes(2, "big") + bytes((chunk_repeat,))))
+        else:
+            black_dots = sum(value.bit_count() for value in row_data)
+            packets.append(
+                (
+                    0x85,
+                    position.to_bytes(2, "big")
+                    + b"\x00"
+                    + black_dots.to_bytes(2, "little")
+                    + bytes((chunk_repeat,))
+                    + row_data,
+                )
+            )
+        position += chunk_repeat
+        repeat -= chunk_repeat
+    return packets
+
+
 def build_packet(command: int, payload: bytes = b"") -> bytes:
     checksum = command ^ len(payload)
     for value in payload:
@@ -300,6 +354,22 @@ def build_packet(command: int, payload: bytes = b"") -> bytes:
     return bytes((0x55, 0x55, command, len(payload))) + payload + bytes(
         (checksum, 0xAA, 0xAA)
     )
+
+
+def _decode_notifications(data: bytes) -> list[tuple[int, bytes]]:
+    packets: list[tuple[int, bytes]] = []
+    buffer = bytearray(data)
+    while len(buffer) >= 7:
+        if buffer[:2] != b"\x55\x55":
+            del buffer[0]
+            continue
+        packet_length = buffer[3] + 7
+        if len(buffer) < packet_length:
+            break
+        packet = bytes(buffer[:packet_length])
+        del buffer[:packet_length]
+        packets.append((packet[2], packet[4:-3]))
+    return packets
 
 
 def _same_niimbot_device(configured: str, candidate: str) -> bool:
@@ -428,7 +498,7 @@ async def print_bin_label(
             "Reduce the QR code or text size, or select a longer stock in Printer settings."
         )
     image = pad_label_to_printhead(image, model)
-    raster = convert_image_to_raster(image)
+    row_packets = encode_image_rows(image)
 
     cache_key = address.upper() if address else "auto"
     cached_address = _resolved_niimbot_addresses.get(cache_key)
@@ -442,7 +512,9 @@ async def print_bin_label(
         _resolved_niimbot_addresses[cache_key] = device.address
     logger.info("Connecting to Niimbot printer %s", target)
     try:
-        return await _print_niimbot_image(target, characteristic, image, raster, model)
+        return await _print_niimbot_image(
+            target, characteristic, image, row_packets, model
+        )
     except Exception:
         _resolved_niimbot_addresses.pop(cache_key, None)
         raise
@@ -452,7 +524,7 @@ async def _print_niimbot_image(
     target: BLEDevice | str,
     characteristic: str,
     image: Image.Image,
-    raster: bytes,
+    row_packets: list[tuple[int, bytes]],
     model: NiimbotPrinterModel,
 ) -> bool:
     width, height = image.size
@@ -461,9 +533,16 @@ async def _print_niimbot_image(
         logger.info("Using Niimbot characteristic %s", write_characteristic)
         responses: asyncio.Queue[bytes] = asyncio.Queue()
 
-        await client.start_notify(
-            write_characteristic, lambda _sender, data: responses.put_nowait(data)
-        )
+        def receive_notification(_sender, data: bytes) -> None:
+            responses.put_nowait(data)
+            for command, payload in _decode_notifications(data):
+                logger.debug(
+                    "Niimbot notification command=0x%02X payload=%s",
+                    command,
+                    payload.hex(),
+                )
+
+        await client.start_notify(write_characteristic, receive_notification)
         connect_packet = b"\x03" + build_packet(0xC1, b"\x01")
         await client.write_gatt_char(write_characteristic, connect_packet, response=False)
         await asyncio.sleep(0.2)
@@ -482,7 +561,7 @@ async def _print_niimbot_image(
         )
         if model.key == "b1-pro":
             await client.write_gatt_char(
-                write_characteristic, build_packet(0xA3), response=False
+                write_characteristic, build_packet(0xA3, b"\x01"), response=False
             )
             await asyncio.sleep(0.03)
         await _command(client, write_characteristic, responses, 0x03, b"\x01", 0x04)
@@ -494,21 +573,11 @@ async def _print_niimbot_image(
         )
         await _command(client, write_characteristic, responses, 0x13, dimensions, 0x14)
 
-        row_size = (width + 7) // 8
         logger.info("Sending %s image rows to Niimbot printer", height)
-        for row in range(height):
-            offset = row * row_size
-            row_raster = raster[offset : offset + row_size]
-            black_dots = sum(value.bit_count() for value in row_raster)
-            payload = (
-                row.to_bytes(2, "big")
-                + b"\x00"
-                + black_dots.to_bytes(2, "little")
-                + b"\x01"
-                + row_raster
-            )
+        logger.info("Compressing image into %s Niimbot row packets", len(row_packets))
+        for command, payload in row_packets:
             await client.write_gatt_char(
-                write_characteristic, build_packet(0x85, payload), response=False
+                write_characteristic, build_packet(command, payload), response=False
             )
             await asyncio.sleep(0.01)
 
@@ -525,6 +594,7 @@ async def _print_niimbot_image(
                     write_characteristic,
                     responses,
                     0xA3,
+                    b"\x01",
                     response=0xB3,
                 )
                 assert status_packet is not None

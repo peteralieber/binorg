@@ -31,6 +31,8 @@ The B1 Pro protocol sends the full raster, waits for the `PageEnd` acknowledgeme
 then polls `PrintStatus` until the printer reports that the page finished. Only then
 does Binorg send `PrintEnd`. The red boundary is preview-only and is never sent by
 the thermal transport or included in the browser's **Print QR label** output.
+Repeated and blank raster rows are run-length encoded, which keeps tall QR labels
+within the B1 Pro's practical BLE packet buffer limits.
 
 Bin pages and browser-print pages show the label image at the physical width used by
 the configured transport. The preview therefore follows `BINORG_PRINTER_TYPE`. The
