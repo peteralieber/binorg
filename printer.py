@@ -21,6 +21,7 @@ MIN_LABEL_FONT_SIZE = 10
 MAX_LABEL_FONT_SIZE = 100
 DEFAULT_LABEL_QR_SIZE = 180
 MIN_LABEL_QR_SIZE = 80
+DEFAULT_NIIMBOT_LABEL_STOCK = "50x30"
 _resolved_niimbot_addresses: dict[str, str] = {}
 
 
@@ -32,6 +33,45 @@ class LabelProfile:
     width_px: int
     max_qr_size: int
     description: str
+
+
+@dataclass(frozen=True)
+class LabelStock:
+    key: str
+    name: str
+    width_mm: float
+    length_mm: float
+    notes: str = ""
+
+    @property
+    def printable_width_mm(self) -> float:
+        return min(self.width_mm, 48)
+
+    @property
+    def width_px(self) -> int:
+        return round(self.printable_width_mm * 8)
+
+    @property
+    def height_px(self) -> int:
+        return round(self.length_mm * 8)
+
+
+NIIMBOT_LABEL_STOCKS = {
+    stock.key: stock
+    for stock in (
+        LabelStock("50x30", "50 x 30 mm", 50, 30),
+        LabelStock("50x50", "50 x 50 mm round", 50, 50, "Round stock"),
+        LabelStock("50x70", "50 x 70 mm", 50, 70),
+        LabelStock("50x80", "50 x 80 mm", 50, 80),
+        LabelStock("40x30", "40 x 30 mm", 40, 30),
+        LabelStock("40x60", "40 x 60 mm", 40, 60),
+        LabelStock("40x70", "40 x 70 mm", 40, 70),
+        LabelStock("34x34", "34 x 34 mm", 34, 34),
+        LabelStock("31x76", "31 x 76 mm price tag", 31, 76),
+        LabelStock("25x75", "25 x 75 mm jewelry tag", 25, 75, "30 + 45 mm tag"),
+        LabelStock("54x80", "54 x 80 mm photo paper", 54, 80),
+    )
+}
 
 
 LABEL_PROFILES = {
@@ -69,8 +109,10 @@ def generate_label_image(
     font_size: int = DEFAULT_LABEL_FONT_SIZE,
     bold: bool = False,
     qr_size: int = DEFAULT_LABEL_QR_SIZE,
+    width_px: int = 384,
+    max_height_px: int | None = None,
 ) -> Image.Image:
-    width, padding = 384, 16
+    width, padding = width_px, 16
     qr_size = max(MIN_LABEL_QR_SIZE, min(qr_size, width - padding * 2))
     with Image.open(qr_path) as qr_source:
         qr = qr_source.convert("1").resize((qr_size, qr_size))
@@ -100,7 +142,18 @@ def generate_label_image(
         stroke_width=stroke_width,
         stroke_fill=0,
     )
-    return label
+    if max_height_px is None or label.height <= max_height_px:
+        return label
+    fitted = label.resize(
+        (
+            max(1, round(label.width * max_height_px / label.height)),
+            max_height_px,
+        ),
+        resample=Image.Resampling.NEAREST,
+    )
+    bounded = Image.new("1", (width, max_height_px), 1)
+    bounded.paste(fitted, ((width - fitted.width) // 2, 0))
+    return bounded
 
 
 def _wrap_text(text: str, font: ImageFont.ImageFont, max_width: int) -> list[str]:
@@ -157,9 +210,20 @@ def generate_label_preview(
     font_size: int = DEFAULT_LABEL_FONT_SIZE,
     bold: bool = False,
     qr_size: int = DEFAULT_LABEL_QR_SIZE,
+    width_px: int = 384,
+    max_height_px: int | None = None,
 ) -> Image.Image:
     if printer_type in {"nimot", "cups"}:
-        return generate_label_image(qr_path, name, description, font_size, bold, qr_size)
+        return generate_label_image(
+            qr_path,
+            name,
+            description,
+            font_size,
+            bold,
+            qr_size,
+            width_px,
+            max_height_px,
+        )
     if printer_type == "zpl":
         return generate_zpl_label_image(
             qr_path, name, description, font_size, bold, qr_size
@@ -298,8 +362,18 @@ async def print_bin_label(
     font_size: int = DEFAULT_LABEL_FONT_SIZE,
     bold: bool = False,
     qr_size: int = DEFAULT_LABEL_QR_SIZE,
+    label_stock: LabelStock = NIIMBOT_LABEL_STOCKS[DEFAULT_NIIMBOT_LABEL_STOCK],
 ) -> bool:
-    image = generate_label_image(qr_path, name, description, font_size, bold, qr_size)
+    image = generate_label_image(
+        qr_path,
+        name,
+        description,
+        font_size,
+        bold,
+        qr_size,
+        label_stock.width_px,
+        label_stock.height_px,
+    )
     raster = convert_image_to_raster(image)
     width, height = image.size
     if width > 384:

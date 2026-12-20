@@ -6,14 +6,14 @@
   {% if bin.qr_code_path and label_profile %}
     <figure
       class="label-preview"
-      style="--label-width: {{ label_profile.width_mm }}mm"
+      style="--label-width: {{ label_width_mm }}mm"
     >
       <img
         src="{{ url_for('label_preview', bin_id=bin.id) }}"
         alt="Print preview for {{ bin.name }}"
       >
       <figcaption>
-        {{ label_profile.name }} preview · {{ label_profile.width_mm }} mm wide
+        {{ label_profile.name }} preview · {{ label_width_mm }} mm wide
       </figcaption>
     </figure>
   {% endif %}

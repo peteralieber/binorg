@@ -9,12 +9,12 @@
   <header class="print-toolbar">
     <div>
       <h1>Print preview</h1>
-      <p>{{ label_profile.name }} · {{ label_profile.width_mm }} mm wide</p>
+      <p>{{ label_profile.name }} · {{ label_width_mm }} mm wide</p>
     </div>
     <button type="button" onclick="window.print()">Print labels</button>
   </header>
   {% for bin in bins %}
-    <article class="label" style="--label-width: {{ label_profile.width_mm }}mm">
+    <article class="label" style="--label-width: {{ label_width_mm }}mm">
       <img
         src="{{ url_for('label_preview', bin_id=bin.id) }}"
         alt="Print preview for {{ bin.name }}"

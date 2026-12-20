@@ -29,10 +29,12 @@ from werkzeug.utils import secure_filename
 from printer import (
     DEFAULT_LABEL_FONT_SIZE,
     DEFAULT_LABEL_QR_SIZE,
+    DEFAULT_NIIMBOT_LABEL_STOCK,
     LABEL_PROFILES,
     MAX_LABEL_FONT_SIZE,
     MIN_LABEL_FONT_SIZE,
     MIN_LABEL_QR_SIZE,
+    NIIMBOT_LABEL_STOCKS,
     generate_label_preview,
     print_bin_label,
     print_via_cups,
@@ -188,6 +190,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             bin=bin_data,
             items=query_db("SELECT * FROM items WHERE bin_id = ? ORDER BY name", (bin_id,)),
             label_profile=configured_label_profile(),
+            label_width_mm=configured_label_width_mm(),
         )
 
     @app.route("/bins/<int:bin_id>/items", methods=("POST",))
@@ -320,6 +323,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             "print_labels.html",
             bins=[get_bin(bin_id)],
             label_profile=configured_label_profile(),
+            label_width_mm=configured_label_width_mm(),
         )
 
     @app.route("/bins/print_all")
@@ -328,6 +332,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             "print_labels.html",
             bins=query_db("SELECT * FROM bins ORDER BY name"),
             label_profile=configured_label_profile(),
+            label_width_mm=configured_label_width_mm(),
         )
 
     @app.route("/bins/<int:bin_id>/label-preview.png")
@@ -339,6 +344,12 @@ def create_app(test_config: dict | None = None) -> Flask:
         if bold is None:
             bold = configured_label_bold()
         qr_size = request.args.get("qr_size", type=int) or configured_label_qr_size()
+        stock_key = request.args.get("label_stock")
+        label_stock = (
+            NIIMBOT_LABEL_STOCKS.get(stock_key)
+            if stock_key in NIIMBOT_LABEL_STOCKS
+            else configured_niimbot_label_stock()
+        )
         try:
             image = generate_label_preview(
                 printer_type,
@@ -348,6 +359,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                 clamp_label_font_size(font_size),
                 bool(bold),
                 clamp_label_qr_size(qr_size),
+                label_stock.width_px if label_stock else 384,
+                label_stock.height_px if label_stock else None,
             )
         except ValueError as error:
             return str(error), 400
@@ -364,6 +377,17 @@ def create_app(test_config: dict | None = None) -> Flask:
     def printer_settings():
         message = None
         if request.method == "POST":
+            label_stock_key = request.form.get("label_stock")
+            if not label_stock_key and current_app.config["PRINTER_TYPE"].lower() == "nimot":
+                label_stock_key = configured_niimbot_label_stock().key
+            if (
+                current_app.config["PRINTER_TYPE"].lower() == "nimot"
+                and label_stock_key not in NIIMBOT_LABEL_STOCKS
+            ):
+                return (
+                    printer_settings_view(error="Choose a supported Niimbot label stock."),
+                    400,
+                )
             font_size = request.form.get("font_size", type=int)
             if font_size is None or not MIN_LABEL_FONT_SIZE <= font_size <= MAX_LABEL_FONT_SIZE:
                 return (
@@ -376,7 +400,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                     400,
                 )
             qr_size = request.form.get("qr_size", type=int)
-            max_qr_size = configured_label_profile().max_qr_size
+            max_qr_size = maximum_label_qr_size(label_stock_key)
             if qr_size is None or not MIN_LABEL_QR_SIZE <= qr_size <= max_qr_size:
                 return (
                     printer_settings_view(
@@ -395,19 +419,31 @@ def create_app(test_config: dict | None = None) -> Flask:
                     ("label_font_size", str(font_size)),
                     ("label_bold", "1" if request.form.get("bold") else "0"),
                     ("label_qr_size", str(qr_size)),
+                    *(
+                        (("niimbot_label_stock", label_stock_key),)
+                        if label_stock_key in NIIMBOT_LABEL_STOCKS
+                        else ()
+                    ),
                 ),
             )
             db.commit()
             message = (
                 f"Label settings saved: {font_size} px text, "
                 f"{'bold' if request.form.get('bold') else 'regular'}, "
-                f"{qr_size} px QR code."
+                f"{qr_size} px QR code"
+                + (
+                    f" on {NIIMBOT_LABEL_STOCKS[label_stock_key].name}"
+                    if label_stock_key in NIIMBOT_LABEL_STOCKS
+                    else ""
+                )
+                + "."
             )
 
         return printer_settings_view(message=message)
 
     def printer_settings_view(**context):
         printer_type = current_app.config["PRINTER_TYPE"]
+        label_stock = configured_niimbot_label_stock()
         return render_view(
             "printer_settings_page.html",
             "fragments/printer_settings.html",
@@ -423,7 +459,14 @@ def create_app(test_config: dict | None = None) -> Flask:
             label_bold=configured_label_bold(),
             label_qr_size=configured_label_qr_size(),
             min_label_qr_size=MIN_LABEL_QR_SIZE,
-            max_label_qr_size=configured_label_profile().max_qr_size,
+            max_label_qr_size=maximum_label_qr_size(label_stock.key if label_stock else None),
+            label_stocks=NIIMBOT_LABEL_STOCKS.values(),
+            label_stock=label_stock,
+            label_width_mm=(
+                label_stock.printable_width_mm
+                if label_stock
+                else configured_label_profile().width_mm
+            ),
             preview_bin=get_db().execute(
                 "SELECT id, name FROM bins WHERE qr_code_path IS NOT NULL ORDER BY id LIMIT 1"
             ).fetchone(),
@@ -447,6 +490,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                         configured_label_font_size(),
                         configured_label_bold(),
                         configured_label_qr_size(),
+                        configured_niimbot_label_stock(),
                     )
                 )
                 if not confirmed:
@@ -607,6 +651,35 @@ def configured_label_profile():
     return LABEL_PROFILES.get(current_app.config["PRINTER_TYPE"].lower())
 
 
+def configured_niimbot_label_stock():
+    if current_app.config["PRINTER_TYPE"].lower() != "nimot":
+        return None
+    setting = get_db().execute(
+        "SELECT value FROM app_settings WHERE key = 'niimbot_label_stock'"
+    ).fetchone()
+    stock_key = setting["value"] if setting else DEFAULT_NIIMBOT_LABEL_STOCK
+    if stock_key in NIIMBOT_LABEL_STOCKS:
+        return NIIMBOT_LABEL_STOCKS[stock_key]
+    current_app.logger.warning(
+        "Ignoring invalid stored Niimbot label stock %s.", stock_key
+    )
+    return NIIMBOT_LABEL_STOCKS[DEFAULT_NIIMBOT_LABEL_STOCK]
+
+
+def configured_label_width_mm() -> float:
+    stock = configured_niimbot_label_stock()
+    return stock.printable_width_mm if stock else configured_label_profile().width_mm
+
+
+def maximum_label_qr_size(stock_key: str | None = None) -> int:
+    if current_app.config["PRINTER_TYPE"].lower() == "nimot":
+        stock = NIIMBOT_LABEL_STOCKS.get(
+            stock_key or configured_niimbot_label_stock().key
+        )
+        return stock.width_px - 32
+    return configured_label_profile().max_qr_size
+
+
 def configured_label_font_size() -> int:
     setting = get_db().execute(
         "SELECT value FROM app_settings WHERE key = 'label_font_size'"
@@ -647,7 +720,7 @@ def configured_label_qr_size() -> int:
 def clamp_label_qr_size(qr_size: int) -> int:
     return max(
         MIN_LABEL_QR_SIZE,
-        min(qr_size, configured_label_profile().max_qr_size),
+        min(qr_size, maximum_label_qr_size()),
     )
 
 

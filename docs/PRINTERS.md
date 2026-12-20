@@ -16,11 +16,18 @@ The address is optional when exactly one B1/B21-family printer is advertising. W
 
 The Niimbot protocol is frame-based rather than plain ESC/POS. Binorg sends the image as Niimbot row packets and waits for command acknowledgements.
 
+The **Printers** page includes known B1/B1 Pro stock sizes. Select the dimensions
+printed on the loaded roll (for example, `50 x 30 mm`). Binorg renders into the
+stock's printable width and feed length, scaling the complete QR/text composition
+when it would otherwise cross the label boundary. This prevents a long composition
+from sending rows beyond a die-cut label and causing the printer to disconnect
+without a completion acknowledgement.
+
 Bin pages and browser-print pages show the label image at the physical width used by
 the configured transport. The preview therefore follows `BINORG_PRINTER_TYPE`. The
-current BLE, CUPS, and ZPL adapters do not expose the label stock loaded in a
-printer; configure the printer or CUPS queue with media matching the documented
-profile before printing.
+current BLE, CUPS, and ZPL adapters do not detect the label stock loaded in a
+printer; configure the Niimbot stock in the **Printers** page and configure a CUPS
+queue or ZPL printer with media matching the documented profile before printing.
 
 Set the label text size, bold style, and QR width in **Printers**. The saved
 values are shared by the bin preview and every configured printer transport.

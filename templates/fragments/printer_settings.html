@@ -28,6 +28,27 @@
       hx-target="#app-content"
     >
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% if printer_type == "nimot" %}
+        <label>
+          <span>Loaded Niimbot label stock</span>
+          <select
+            id="niimbot-label-stock"
+            name="label_stock"
+            onchange="refreshLabelPreview()"
+          >
+            {% for stock in label_stocks %}
+              <option
+                value="{{ stock.key }}"
+                data-width-mm="{{ stock.printable_width_mm }}"
+                data-max-qr="{{ stock.width_px - 32 }}"
+                {% if stock.key == label_stock.key %}selected{% endif %}
+              >
+                {{ stock.name }}
+              </option>
+            {% endfor %}
+          </select>
+        </label>
+      {% endif %}
       <label class="range-field">
         <span>QR code size</span>
         <input
@@ -45,7 +66,7 @@
       {% if preview_bin %}
         <figure
           class="label-preview settings-label-preview"
-          style="--label-width: {{ label_profile.width_mm }}mm"
+          style="--label-width: {{ label_width_mm }}mm"
         >
           <img
             id="settings-label-preview"
@@ -86,8 +107,9 @@
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     <p>
       Label previews use the configured {{ label_profile.name }} profile:
-      {{ label_profile.description }}. The current printer adapters do not report
-      which label stock is loaded.
+      {{ label_profile.description }}. For Niimbot, content is automatically scaled
+      to fit the selected stock's {{ label_stock.length_mm if label_stock else "" }} mm
+      feed length when necessary.
     </p>
   {% endif %}
   <p>Printer connections are configured with BINORG environment variables. Label styling is saved in the local Binorg database.</p>
@@ -99,7 +121,14 @@
       const fontSize = document.getElementById("label-font-size").value;
       const bold = document.getElementById("label-bold").checked ? "1" : "0";
       const qrSize = document.getElementById("label-qr-size").value;
-      preview.src = `{{ url_for('label_preview', bin_id=preview_bin.id) if preview_bin else '' }}?font_size=${fontSize}&bold=${bold}&qr_size=${qrSize}`;
+      const stockSelect = document.getElementById("niimbot-label-stock");
+      const stock = stockSelect ? stockSelect.value : "";
+      if (stockSelect) {
+        const option = stockSelect.selectedOptions[0];
+        document.getElementById("label-qr-size").max = option.dataset.maxQr;
+        preview.style.setProperty("--label-width", `${option.dataset.widthMm}mm`);
+      }
+      preview.src = `{{ url_for('label_preview', bin_id=preview_bin.id) if preview_bin else '' }}?font_size=${fontSize}&bold=${bold}&qr_size=${qrSize}&label_stock=${stock}`;
     }
   </script>
 </section>

@@ -246,8 +246,14 @@ def test_label_preview_matches_configured_printer(client, app):
 
 def test_label_style_is_saved_and_used_for_preview_and_print(client, app, monkeypatch):
     create_bin(client, "A longer bin name")
-    small = client.get("/bins/1/label-preview.png?font_size=12&bold=0&qr_size=180")
-    large = client.get("/bins/1/label-preview.png?font_size=100&bold=1&qr_size=384")
+    small = client.get(
+        "/bins/1/label-preview.png"
+        "?font_size=12&bold=0&qr_size=180&label_stock=50x80"
+    )
+    large = client.get(
+        "/bins/1/label-preview.png"
+        "?font_size=100&bold=1&qr_size=384&label_stock=50x80"
+    )
     with Image.open(io.BytesIO(small.data)) as small_preview:
         with Image.open(io.BytesIO(large.data)) as large_preview:
             assert large_preview.size[1] > small_preview.size[1]
@@ -291,13 +297,24 @@ def test_label_style_is_saved_and_used_for_preview_and_print(client, app, monkey
         font_size,
         bold,
         qr_size,
+        label_stock,
     ):
-        captured.update(font_size=font_size, bold=bold, qr_size=qr_size)
+        captured.update(
+            font_size=font_size,
+            bold=bold,
+            qr_size=qr_size,
+            stock=label_stock.key,
+        )
         return True
 
     monkeypatch.setattr("app.print_bin_label", print_label)
     assert client.post("/bins/1/print_combined").status_code == 200
-    assert captured == {"font_size": 72, "bold": True, "qr_size": 320}
+    assert captured == {
+        "font_size": 72,
+        "bold": True,
+        "qr_size": 320,
+        "stock": "50x30",
+    }
 
 
 def test_unconfirmed_niimbot_completion_is_not_reported_as_failure(client, monkeypatch):
@@ -311,6 +328,57 @@ def test_unconfirmed_niimbot_completion_is_not_reported_as_failure(client, monke
 
     assert response.status_code == 202
     assert response.data == b"Label data was sent, but the printer did not confirm completion."
+
+
+def test_niimbot_label_stock_limits_rendered_image(client, app):
+    create_bin(client, "Oversized label")
+    saved = client.post(
+        "/settings/printer",
+        data={
+            "label_stock": "50x30",
+            "font_size": "57",
+            "bold": "1",
+            "qr_size": "247",
+        },
+    )
+    assert saved.status_code == 200
+    assert b"on 50 x 30 mm" in saved.data
+
+    preview = client.get("/bins/1/label-preview.png")
+    with Image.open(io.BytesIO(preview.data)) as image:
+        assert image.size == (384, 240)
+
+    with app.app_context():
+        stock = get_db().execute(
+            "SELECT value FROM app_settings WHERE key = 'niimbot_label_stock'"
+        ).fetchone()
+        assert stock["value"] == "50x30"
+
+
+def test_niimbot_settings_reject_unknown_stock_and_use_narrow_width(client):
+    create_bin(client)
+    invalid = client.post(
+        "/settings/printer",
+        data={
+            "label_stock": "99x99",
+            "font_size": "18",
+            "qr_size": "180",
+        },
+    )
+    assert invalid.status_code == 400
+    assert b"Choose a supported Niimbot label stock" in invalid.data
+
+    saved = client.post(
+        "/settings/printer",
+        data={
+            "label_stock": "40x30",
+            "font_size": "18",
+            "qr_size": "180",
+        },
+    )
+    assert saved.status_code == 200
+    with Image.open(io.BytesIO(client.get("/bins/1/label-preview.png").data)) as image:
+        assert image.size == (320, 240)
 
 
 def test_zpl_print_sends_preview_raster(client, app, monkeypatch):
@@ -416,12 +484,15 @@ def test_quantity_controls_and_printer_settings(client):
     response = client.get("/settings/printer")
     assert b"Printer settings" in response.data
     assert b"nimot" in response.data
-    assert b"do not report" in response.data
+    assert b"automatically scaled" in response.data
     assert b'name="font_size"' in response.data
     assert b'name="bold"' in response.data
     assert b'name="qr_size"' in response.data
+    assert b'name="label_stock"' in response.data
+    assert b"50 x 30 mm" in response.data
+    assert b"40 x 30 mm" in response.data
     assert b'max="100"' in response.data
-    assert b'max="384"' in response.data
+    assert b'max="352"' in response.data
     assert b'id="settings-label-preview"' in response.data
     content = response.data.decode()
     assert content.index('name="qr_size"') < content.index('id="settings-label-preview"')
