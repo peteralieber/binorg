@@ -40,7 +40,10 @@ current BLE, CUPS, and ZPL adapters do not detect the label stock loaded in a
 printer; configure the Niimbot stock in the **Printers** page and configure a CUPS
 queue or ZPL printer with media matching the documented profile before printing.
 
-Set the label text size, bold style, and QR width in **Printers**. The saved
+Set the label text size, bold style, QR width, and flow direction in **Printers**.
+The arrows place text below (↓), left (→), above (↑), or right (←) of the QR code.
+Side-by-side layouts need enough room for both the QR code and text; reduce their
+sizes if the preview reports insufficient space. The saved
 values are shared by the bin preview and every configured printer transport.
 They can be initialized with `BINORG_LABEL_FONT_SIZE`, `BINORG_LABEL_BOLD`, and
 `BINORG_LABEL_QR_SIZE`, then persisted in the local inventory database.

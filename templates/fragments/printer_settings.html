@@ -80,6 +80,26 @@
         <span class="range-value"><output id="qr-size-output">{{ label_qr_size }}</output> px</span>
       </label>
 
+      <fieldset class="label-flow">
+        <legend>Label flow direction</legend>
+        <div class="label-flow-options">
+          {% for value, arrow, description in [
+            ("down", "↓", "Top to bottom: text below QR code"),
+            ("right", "→", "Left to right: text left of QR code"),
+            ("up", "↑", "Bottom to top: text above QR code"),
+            ("left", "←", "Right to left: text right of QR code")
+          ] %}
+            <label title="{{ description }}">
+              <input type="radio" name="flow" value="{{ value }}"
+                aria-label="{{ description }}"
+                {% if label_flow == value %}checked{% endif %}
+                onchange="refreshLabelPreview()">
+              <span aria-hidden="true">{{ arrow }}</span>
+            </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+
       {% if preview_bin %}
         <figure
           class="label-preview settings-label-preview"
@@ -89,11 +109,16 @@
             id="settings-label-preview"
             src="{{ label_preview_url }}"
             alt="Label preview at selected font size"
+            onload="document.getElementById('label-preview-error').hidden = true"
+            onerror="document.getElementById('label-preview-error').hidden = false"
           >
           <figcaption>
             Preview for {{ preview_bin.name }} · red dotted line is the label end
           </figcaption>
         </figure>
+        <p id="label-preview-error" class="error" role="alert" hidden>
+          Preview unavailable. For side-by-side layouts, reduce the QR code or text size.
+        </p>
       {% endif %}
 
       <label class="checkbox-field">
@@ -140,6 +165,7 @@
       const fontSize = document.getElementById("label-font-size").value;
       const bold = document.getElementById("label-bold").checked ? "1" : "0";
       const qrSize = document.getElementById("label-qr-size").value;
+      const flow = document.querySelector('input[name="flow"]:checked').value;
       const stockSelect = document.getElementById("niimbot-label-stock");
       const stock = stockSelect ? stockSelect.value : "";
       const modelSelect = document.getElementById("niimbot-model");
@@ -153,7 +179,7 @@
         document.getElementById("label-qr-size").max = maxQr;
         preview.style.setProperty("--label-width", `${stockOption.dataset.widthMm}mm`);
       }
-      preview.src = `{{ url_for('label_preview', bin_id=preview_bin.id) if preview_bin else '' }}?font_size=${fontSize}&bold=${bold}&qr_size=${qrSize}&label_stock=${stock}&model=${model}&boundary=1`;
+      preview.src = `{{ url_for('label_preview', bin_id=preview_bin.id) if preview_bin else '' }}?font_size=${fontSize}&bold=${bold}&qr_size=${qrSize}&label_stock=${stock}&model=${model}&boundary=1&flow=${flow}`;
     }
   </script>
 </section>

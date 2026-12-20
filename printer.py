@@ -21,6 +21,8 @@ MIN_LABEL_FONT_SIZE = 10
 MAX_LABEL_FONT_SIZE = 100
 DEFAULT_LABEL_QR_SIZE = 180
 MIN_LABEL_QR_SIZE = 80
+DEFAULT_LABEL_FLOW = "down"
+LABEL_FLOWS = ("down", "right", "up", "left")
 DEFAULT_NIIMBOT_LABEL_STOCK = "50x30"
 DEFAULT_NIIMBOT_MODEL = "b1-pro"
 _resolved_niimbot_addresses: dict[str, str] = {}
@@ -134,29 +136,63 @@ def generate_label_image(
     bold: bool = False,
     qr_size: int = DEFAULT_LABEL_QR_SIZE,
     width_px: int = 384,
+    flow: str = DEFAULT_LABEL_FLOW,
 ) -> Image.Image:
+    if flow not in LABEL_FLOWS:
+        raise ValueError("Choose a supported label flow direction.")
     width, padding = width_px, 16
     qr_size = max(MIN_LABEL_QR_SIZE, min(qr_size, width - padding * 2))
     with Image.open(qr_path) as qr_source:
         qr = qr_source.convert("1").resize((qr_size, qr_size))
     font = ImageFont.load_default(size=font_size)
     stroke_width = 1 if bold else 0
+    horizontal = flow in {"left", "right"}
+    text_width = width - padding * (3 if horizontal else 2) - (qr_size if horizontal else 0)
+    if horizontal and any(part.strip() for part in (name, description)):
+        widest_character = max(
+            font.getlength(character)
+            for character in name + description
+            if not character.isspace()
+        )
+        if text_width < widest_character + stroke_width * 2:
+            raise LabelDoesNotFitError(
+                "Not enough room beside the QR code for text. Reduce the QR code or text size."
+            )
     text = "\n".join(
         line
         for part in (name, description)
         if part
-        for line in _wrap_text(part, font, width - padding * 2)
+        for line in _wrap_text(part, font, text_width - (stroke_width * 2 if horizontal else 0))
     )
     canvas = Image.new("1", (width, 1), 1)
     text_box = ImageDraw.Draw(canvas).multiline_textbbox(
         (0, 0), text, font=font, align="center", stroke_width=stroke_width
     )
     text_height = text_box[3] - text_box[1]
+    if horizontal:
+        label = Image.new("1", (width, max(qr_size, text_height) + padding * 2), 1)
+        qr_x = width - padding - qr_size if flow == "right" else padding
+        text_x = padding if flow == "right" else padding * 2 + qr_size
+        label.paste(qr, (qr_x, (label.height - qr_size) // 2))
+        draw = ImageDraw.Draw(label)
+        draw.multiline_text(
+            (text_x + (text_width - (text_box[2] - text_box[0])) // 2 - text_box[0],
+             (label.height - text_height) // 2 - text_box[1]),
+            text,
+            font=font,
+            fill=0,
+            align="center",
+            stroke_width=stroke_width,
+            stroke_fill=0,
+        )
+        return label
     label = Image.new("1", (width, qr_size + text_height + padding * 3), 1)
     draw = ImageDraw.Draw(label)
-    label.paste(qr, ((width - qr.width) // 2, padding))
+    qr_y = padding if flow == "down" else text_height + padding * 2
+    text_y = qr_size + padding * 2 if flow == "down" else padding - text_box[1]
+    label.paste(qr, ((width - qr.width) // 2, qr_y))
     draw.multiline_text(
-        (width // 2, qr_size + padding * 2),
+        (width // 2, text_y),
         text,
         font=font,
         fill=0,
@@ -206,9 +242,10 @@ def generate_zpl_label_image(
     font_size: int = DEFAULT_LABEL_FONT_SIZE,
     bold: bool = False,
     qr_size: int = DEFAULT_LABEL_QR_SIZE,
+    flow: str = DEFAULT_LABEL_FLOW,
 ) -> Image.Image:
     label = Image.new("1", (406, 600), 1)
-    content = generate_label_image(qr_path, name, description, font_size, bold, qr_size)
+    content = generate_label_image(qr_path, name, description, font_size, bold, qr_size, flow=flow)
     label = Image.new("1", (406, max(600, content.height + 32)), 1)
     label.paste(content, (11, 16))
     return label
@@ -225,6 +262,7 @@ def generate_label_preview(
     width_px: int = 384,
     max_height_px: int | None = None,
     show_boundary: bool = False,
+    flow: str = DEFAULT_LABEL_FLOW,
 ) -> Image.Image:
     if printer_type in {"nimot", "cups"}:
         label = generate_label_image(
@@ -235,6 +273,7 @@ def generate_label_preview(
             bold,
             qr_size,
             width_px,
+            flow,
         )
         if printer_type == "nimot" and max_height_px is not None and show_boundary:
             label = label.convert("RGB")
@@ -257,7 +296,7 @@ def generate_label_preview(
         return label
     if printer_type == "zpl":
         return generate_zpl_label_image(
-            qr_path, name, description, font_size, bold, qr_size
+            qr_path, name, description, font_size, bold, qr_size, flow
         )
     raise ValueError(f"Unknown printer type: {printer_type}.")
 
@@ -480,6 +519,7 @@ async def print_bin_label(
     qr_size: int = DEFAULT_LABEL_QR_SIZE,
     label_stock: LabelStock = NIIMBOT_LABEL_STOCKS[DEFAULT_NIIMBOT_LABEL_STOCK],
     model: NiimbotPrinterModel = NIIMBOT_PRINTER_MODELS[DEFAULT_NIIMBOT_MODEL],
+    flow: str = DEFAULT_LABEL_FLOW,
 ) -> bool:
     image = generate_label_image(
         qr_path,
@@ -489,6 +529,7 @@ async def print_bin_label(
         bold,
         qr_size,
         label_stock.width_px(model),
+        flow,
     )
     width, height = image.size
     if height > label_stock.height_px(model):
@@ -626,8 +667,9 @@ def print_via_cups(
     font_size: int = DEFAULT_LABEL_FONT_SIZE,
     bold: bool = False,
     qr_size: int = DEFAULT_LABEL_QR_SIZE,
+    flow: str = DEFAULT_LABEL_FLOW,
 ) -> None:
-    image = generate_label_image(qr_path, name, description, font_size, bold, qr_size)
+    image = generate_label_image(qr_path, name, description, font_size, bold, qr_size, flow=flow)
     with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as temporary:
         image.save(temporary.name)
         temporary_path = temporary.name
@@ -652,8 +694,9 @@ def print_via_zpl_network(
     font_size: int = DEFAULT_LABEL_FONT_SIZE,
     bold: bool = False,
     qr_size: int = DEFAULT_LABEL_QR_SIZE,
+    flow: str = DEFAULT_LABEL_FLOW,
 ) -> None:
-    image = generate_zpl_label_image(qr_path, name, description, font_size, bold, qr_size)
+    image = generate_zpl_label_image(qr_path, name, description, font_size, bold, qr_size, flow)
     width, height = image.size
     row_size = (width + 7) // 8
     raster = convert_image_to_raster(image)

@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageChops, ImageOps
 
 import printer
 from app import create_app, get_db
@@ -309,14 +309,14 @@ def test_label_style_is_saved_and_used_for_preview_and_print(client, app, monkey
     assert invalid_qr.status_code == 400
     saved = client.post(
         "/settings/printer",
-        data={"font_size": "72", "bold": "1", "qr_size": "320"},
+        data={"font_size": "72", "bold": "1", "qr_size": "320", "flow": "up"},
     )
     assert saved.status_code == 200
     assert b"72 px text, bold, 320 px QR code" in saved.data
     assert (
         b"/bins/1/label-preview.png?"
         b"font_size=72&amp;bold=1&amp;qr_size=320&amp;label_stock=50x30"
-        b"&amp;model=b1-pro&amp;boundary=1"
+        b"&amp;model=b1-pro&amp;boundary=1&amp;flow=up"
         in saved.data
     )
     with app.app_context():
@@ -347,6 +347,7 @@ def test_label_style_is_saved_and_used_for_preview_and_print(client, app, monkey
         qr_size,
         label_stock,
         model,
+        flow,
     ):
         captured.update(
             font_size=font_size,
@@ -354,6 +355,7 @@ def test_label_style_is_saved_and_used_for_preview_and_print(client, app, monkey
             qr_size=qr_size,
             stock=label_stock.key,
             model=model.key,
+            flow=flow,
         )
         return True
 
@@ -365,7 +367,88 @@ def test_label_style_is_saved_and_used_for_preview_and_print(client, app, monkey
         "qr_size": 320,
         "stock": "50x30",
         "model": "b1-pro",
+        "flow": "up",
     }
+
+
+@pytest.mark.parametrize("flow", ["down", "right", "up", "left"])
+@pytest.mark.parametrize("font_size", [18, 100])
+def test_label_flow_places_text_around_qr(tmp_path, flow, font_size):
+    qr_path = tmp_path / "qr.png"
+    Image.new("1", (80, 80), 0).save(qr_path)
+    image = printer.generate_label_image(
+        qr_path, "Storage", "Tools", font_size=font_size, qr_size=80, width_px=300, flow=flow
+    )
+    if flow == "down":
+        qr_x, qr_y = 110, 16
+    elif flow == "up":
+        qr_x, qr_y = 110, image.height - 96
+    else:
+        qr_x = 204 if flow == "right" else 16
+        qr_y = (image.height - 80) // 2
+    assert image.crop((qr_x, qr_y, qr_x + 80, qr_y + 80)).getextrema() == (0, 0)
+    text_only = image.copy()
+    text_only.paste(1, (qr_x, qr_y, qr_x + 80, qr_y + 80))
+    bounds = ImageOps.invert(text_only.convert("L")).getbbox()
+    assert bounds is not None
+    if flow == "down":
+        assert bounds[1] >= qr_y + 80
+    elif flow == "up":
+        assert bounds[3] <= qr_y
+    elif flow == "right":
+        assert bounds[2] <= qr_x
+    else:
+        assert bounds[0] >= qr_x + 80
+
+
+def test_label_flow_settings_preview_and_cups_print(client, app, monkeypatch, tmp_path):
+    app.static_folder = str(tmp_path)
+    create_bin(client)
+    app.config.update(PRINTER_TYPE="cups", PRINTER_CUPS_QUEUE="test")
+    saved = client.post(
+        "/settings/printer",
+        data={"font_size": "18", "qr_size": "180", "flow": "right"},
+    )
+    assert saved.status_code == 200
+    assert b'value="right"' in saved.data
+    assert b'name="flow"' in saved.data
+    with app.app_context():
+        assert get_db().execute(
+            "SELECT value FROM app_settings WHERE key = 'label_flow'"
+        ).fetchone()[0] == "right"
+
+    preview = client.get("/bins/1/label-preview.png")
+    changed = client.get("/bins/1/label-preview.png?flow=left")
+    with Image.open(io.BytesIO(preview.data)) as saved_image:
+        with Image.open(io.BytesIO(changed.data)) as changed_image:
+            assert ImageChops.difference(
+                saved_image.convert("L"), changed_image.convert("L")
+            ).getbbox() is not None
+        expected = saved_image.copy()
+    printed = []
+
+    def run_lp(command, **_kwargs):
+        with Image.open(command[-1]) as image:
+            printed.append(image.copy())
+
+    monkeypatch.setattr(printer.subprocess, "run", run_lp)
+    assert client.post("/bins/1/print_combined").status_code == 200
+    assert ImageChops.difference(expected.convert("L"), printed[0].convert("L")).getbbox() is None
+
+    invalid = client.post(
+        "/settings/printer", data={"font_size": "18", "qr_size": "180", "flow": "diagonal"}
+    )
+    assert invalid.status_code == 400
+    assert client.get("/bins/1/label-preview.png?flow=diagonal").status_code == 400
+    too_wide = client.get("/bins/1/label-preview.png?flow=right&qr_size=352")
+    assert too_wide.status_code == 400
+    assert b"Not enough room" in too_wide.data
+    assert client.post(
+        "/settings/printer", data={"font_size": "18", "qr_size": "352", "flow": "right"}
+    ).status_code == 200
+    blocked = client.post("/bins/1/print_combined")
+    assert blocked.status_code == 409
+    assert b"Not enough room" in blocked.data
 
 
 def test_unconfirmed_niimbot_completion_is_not_reported_as_failure(client, monkeypatch):
@@ -479,6 +562,12 @@ def test_zpl_print_sends_preview_raster(client, app, monkeypatch):
         lambda endpoint, timeout: Connection(),
     )
     app.config.update(PRINTER_TYPE="zpl", PRINTER_ZPL_HOST="printer.local")
+    assert client.post(
+        "/settings/printer", data={"font_size": "18", "qr_size": "180", "flow": "left"}
+    ).status_code == 200
+    preview = client.get("/bins/1/label-preview.png")
+    with Image.open(io.BytesIO(preview.data)) as image:
+        expected_raster = printer.convert_image_to_raster(image).hex().upper().encode()
 
     response = client.post("/bins/1/print_combined")
 
@@ -487,6 +576,7 @@ def test_zpl_print_sends_preview_raster(client, app, monkeypatch):
     zpl = sent[0]
     assert b"^PW406^LL600" in zpl
     assert b"^GFA,30600,30600,51," in zpl
+    assert expected_raster in zpl
     assert zpl.startswith(b"^XA")
     assert zpl.endswith(b"^XZ")
 
