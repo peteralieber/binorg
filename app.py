@@ -445,6 +445,10 @@ def create_app(test_config: dict | None = None) -> Flask:
     def printer_settings_view(**context):
         printer_type = current_app.config["PRINTER_TYPE"]
         label_stock = configured_niimbot_label_stock()
+        preview_bin = get_db().execute(
+            "SELECT id, name FROM bins "
+            "WHERE qr_code_path IS NOT NULL ORDER BY id LIMIT 1"
+        ).fetchone()
         return render_view(
             "printer_settings_page.html",
             "fragments/printer_settings.html",
@@ -468,9 +472,19 @@ def create_app(test_config: dict | None = None) -> Flask:
                 if label_stock
                 else configured_label_profile().width_mm
             ),
-            preview_bin=get_db().execute(
-                "SELECT id, name FROM bins WHERE qr_code_path IS NOT NULL ORDER BY id LIMIT 1"
-            ).fetchone(),
+            label_preview_url=(
+                url_for(
+                    "label_preview",
+                    bin_id=preview_bin["id"],
+                    font_size=configured_label_font_size(),
+                    bold=int(configured_label_bold()),
+                    qr_size=configured_label_qr_size(),
+                    label_stock=label_stock.key if label_stock else "",
+                )
+                if preview_bin
+                else None
+            ),
+            preview_bin=preview_bin,
             **context,
         )
 

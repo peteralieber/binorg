@@ -283,6 +283,11 @@ def test_label_style_is_saved_and_used_for_preview_and_print(client, app, monkey
     )
     assert saved.status_code == 200
     assert b"72 px text, bold, 320 px QR code" in saved.data
+    assert (
+        b"/bins/1/label-preview.png?"
+        b"font_size=72&amp;bold=1&amp;qr_size=320&amp;label_stock=50x30"
+        in saved.data
+    )
     with app.app_context():
         rows = dict(
             get_db()
