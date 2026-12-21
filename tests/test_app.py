@@ -616,12 +616,15 @@ def test_optional_authentication(tmp_path):
     )
     client = app.test_client()
     assert client.get("/").status_code == 302
+    assert b'class="console-nav"' in client.get("/login").data
     assert client.post("/login", data={"password": "wrong"}).status_code == 200
     assert b"Incorrect password" in client.post(
         "/login", data={"password": "wrong"}
     ).data
     assert client.post("/login", data={"password": "secret"}).status_code == 302
-    assert client.get("/").status_code == 200
+    response = client.get("/")
+    assert response.status_code == 200
+    assert b'class="console-nav authenticated"' in response.data
 
 
 def test_csrf_rejects_mutating_requests_when_enabled(tmp_path):

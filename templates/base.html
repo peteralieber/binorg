@@ -20,7 +20,7 @@
       </a>
     </div>
     <div class="system-status"><span class="status-dot"></span><span>Local inventory</span></div>
-    <nav class="console-nav" aria-label="Primary">
+    <nav class="console-nav{% if session.authenticated %} authenticated{% endif %}" aria-label="Primary">
       <a href="{{ url_for('index') }}"><span>01</span> Index</a>
       <a href="{{ url_for('choose_item_bin') }}" hx-get="{{ url_for('choose_item_bin') }}" hx-target="#app-content" hx-push-url="true"><span>02</span> Add item</a>
       <a href="{{ url_for('create_bin') }}" hx-get="{{ url_for('create_bin') }}" hx-target="#app-content" hx-push-url="true"><span>03</span> New bin</a>

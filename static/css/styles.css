@@ -597,7 +597,15 @@ button.secondary { background: var(--white); color: var(--ink); }
 }
 @media (max-width: 760px) {
   .label-preview { max-width: 100%; }
+  .console-nav.authenticated a,
+  .console-nav.authenticated form { flex-basis: 33.333%; }
+  .console-nav.authenticated a:nth-child(-n+4) { flex-basis: 25%; }
+  .console-nav.authenticated form { min-width: 0; }
+}
+@media (max-width: 600px) {
+  .console-nav:not(.authenticated) a { flex-basis: 33.333%; }
 }
 @media (max-width: 460px) {
   .bin-header .label-preview { align-self: center; }
+  .console-nav.authenticated button { padding: 10px 6px; font-size: .64rem; }
 }
