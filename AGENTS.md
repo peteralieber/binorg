@@ -40,6 +40,7 @@ Printer requests enter through `/bins/<id>/print_combined` in `app.py`. Niimbot 
 
 ## Agent workflow
 
+- For browser testing and debugging in VS Code, prefer its built-in browser tools when available. In other agents or when those tools are unavailable, Playwright MCP is appropriate; prefer Microsoft Edge unless another browser or cross-browser testing is explicitly requested.
 - Preserve the declared Python 3.11 minimum and Python 3.11-3.15 validation range unless the user explicitly requests a support-policy change.
 - Commit completed work before moving to the next implementation step.
 - After a feature is complete, the targeted/full relevant tests pass, and the worktree contains only intended changes, create a commit proactively without waiting for another reminder.

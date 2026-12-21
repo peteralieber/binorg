@@ -5,7 +5,9 @@
       "command": "npx",
       "args": [
         "--yes",
-        "@playwright/mcp@latest"
+        "@playwright/mcp@latest",
+        "--browser",
+        "msedge"
       ]
     }
   }
